@@ -1,0 +1,65 @@
+{
+  "name": "dsh-prompt-vault-plugin",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "A local prompt template library for the DeepSeek Harness composer: categories, search, full preview, editing, and caret insertion.",
+  "license": "MIT",
+  "author": {
+    "name": "JianxiangChan",
+    "url": "https://github.com/JianxiangChan"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JianxiangChan/dsh-prompt-vault.git"
+  },
+  "homepage": "https://github.com/JianxiangChan/dsh-prompt-vault#readme",
+  "bugs": {
+    "url": "https://github.com/JianxiangChan/dsh-prompt-vault/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "prompt-templates",
+    "prompt-library",
+    "composer"
+  ],
+  "engines": {
+    "dsh": ">=0.3.0-rc.2 <0.4.0-0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "seed.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "assets/icon-512.png",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "prepublishOnly": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Prompt vault",
+    "description": "A local library of reusable prompt templates inside the composer. Click Templates in the composer toolbar to browse built-in and custom templates by category, search by title, description, tags, or content, preview the full prompt, and insert it at the caret. Insertion is editable and never sends the message. You can add, edit, delete, favorite, and duplicate templates, create custom categories, and keep prompts in a local library shared across sessions. No model or network requests are made; data stays in $DSH_HOME/data/prompt-vault/library.json. Disabling the plugin hides the Templates button but keeps your data."
+  }
+}

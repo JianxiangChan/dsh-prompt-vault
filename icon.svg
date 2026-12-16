@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="prompt-vault-card" x1="10" y1="8" x2="27" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4C8DFF"/>
+      <stop offset="1" stop-color="#2A5BDB"/>
+    </linearGradient>
+  </defs>
+  <rect x="7" y="7" width="20" height="24" rx="4.5" fill="#9BC4FF" transform="rotate(-11 7 7)"/>
+  <rect x="10" y="6.5" width="20" height="24" rx="4.5" fill="#5C9AF5" transform="rotate(8 10 6.5)"/>
+  <rect x="8" y="6" width="21" height="24.5" rx="5" fill="url(#prompt-vault-card)"/>
+  <path d="M12.4 12.6h11.2M12.4 17h8.8M12.4 21.4h6.2" stroke="#F5F9FF" stroke-width="2" stroke-linecap="round"/>
+  <path d="M25.1 22.1l.93 2.47 2.47.93-2.47.93-.93 2.47-.93-2.47-2.47-.93 2.47-.93.93-2.47Z" fill="#8EEBD8"/>
+</svg>
