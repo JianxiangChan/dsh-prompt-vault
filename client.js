@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'promptVault'
     const API = '/prompt-vault/api/library'
+    const AI_API = '/prompt-vault/api/ai/organize'
     const ALL = '__all__'
     const FAVORITES = '__favorites__'
     const GENERAL = 'general'
@@ -31,6 +32,8 @@ window.__ModuleLoader__.load({
     const MAX_TAG_LENGTH = 30
     const MAX_CONTENT = 20000
     const MAX_CATEGORIES = 50
+    const MAX_TEMPLATES = 500
+    const MAX_AI_INPUT = 6000
 
     const DICT_ZH = {
       trigger: '模板',
@@ -115,6 +118,38 @@ window.__ModuleLoader__.load({
       saveFailed: '保存失败：{message}',
       unknownError: '未知错误',
       unsavedNotice: '有未保存的更改，请先保存或点击取消。',
+      headerAiOpen: 'AI 润色添加',
+      aiOpenTitle: '用 AI 润色并添加从网页复制的提示词',
+      aiTitle: 'AI 润色并添加',
+      aiSubtitle: '粘贴从网上复制的原始提示词，AI 会清理格式、润色内容，并自动分类和打标签。',
+      aiPrivacy: '点击下方「AI 润色并添加」后，粘贴的原文、现有分类的名称和 ID 及整理指令会发送给你在 DSH 中配置的模型提供商。该提供商可能是第三方或云端服务，内容可能离开本机，调用也可能产生费用；如不希望内容离开本机，请不要提交。模板库中的其他内容不会发送。整理完成后会自动保存为一条新模板，之后可继续编辑或删除。',
+      aiRawLabel: '原始提示词',
+      aiRawPlaceholder: '在这里粘贴从网页复制的提示词。多余换行、导航文字、错乱的 Markdown 都没关系…',
+      aiRawCount: '{count} / {max} 字符',
+      aiAction: 'AI 润色并添加',
+      aiGeneratingButton: 'AI 正在整理…',
+      aiSavingButton: '正在保存…',
+      aiRetrySave: '重试保存 AI 结果',
+      aiGeneratingTitle: 'AI 正在润色并自动分类',
+      aiGeneratingHint: '正在清理网页噪声、修复格式并推荐分类与标签，通常需要几秒钟。',
+      aiSavingTitle: '正在保存到模板库',
+      aiSavingHint: 'AI 已完成整理，正在写入本地模板库。',
+      aiAddedNotice: 'AI 已整理并添加「{title}」。',
+      aiValidationEmpty: '请先粘贴需要整理的提示词。',
+      aiValidationTooLong: '内容过长，请缩短到 {max} 个字符以内再试。',
+      aiBusyNotice: 'AI 正在处理当前内容。请等待完成，或点击「取消」中止本次调用并丢弃这次输入。',
+      aiUnsavedNotice: '当前 AI 内容尚未添加为模板。请完成添加，或点击「取消」丢弃这次输入和已生成的 AI 结果。',
+      aiDiscardResult: '丢弃 AI 结果',
+      aiErrLimitReached: '模板数量已达到 500 条上限，请先删除一些模板，再使用 AI 添加。',
+      aiErrNotConfigured: '未找到可用的默认模型。请先在 DSH 中配置并选择一个模型。',
+      aiErrProvider: '模型调用失败：{message}',
+      aiErrInvalidResponse: 'AI 返回的内容无法解析，请重试一次。',
+      aiErrTruncated: 'AI 输出被截断，内容可能过长。请精简原文后重试。',
+      aiErrTooLongOutput: 'AI 整理后的提示词超过长度上限，请精简原文后重试。',
+      aiErrTimeout: 'AI 处理超时，请稍后重试。',
+      aiErrNetwork: '无法连接到 DSH 宿主或模型请求被中断，请重试。',
+      aiErrGeneric: 'AI 整理失败：{message}',
+      aiFailedFallback: 'AI 整理失败，请稍后重试。',
       storageNote: '模板保存在本机，不会上传。',
     }
 
@@ -201,6 +236,38 @@ window.__ModuleLoader__.load({
       saveFailed: 'Could not save: {message}',
       unknownError: 'Unknown error',
       unsavedNotice: 'You have unsaved changes. Save them or choose Cancel first.',
+      headerAiOpen: 'Polish with AI',
+      aiOpenTitle: 'Polish and add a prompt copied from the web with AI',
+      aiTitle: 'Polish and add with AI',
+      aiSubtitle: 'Paste a raw prompt copied from the web. AI cleans up the formatting, polishes it, and files it for you.',
+      aiPrivacy: 'When you choose Polish and add with AI below, the pasted text, your existing category names and IDs, and the editing instructions are sent to the model provider configured in DSH. That provider may be a third-party or cloud service, so the text may leave this device and the call may be billable. Do not submit text you cannot share with that provider. Other library content is never sent. The organized result is saved as a new template automatically and can be edited or deleted afterwards.',
+      aiRawLabel: 'Raw prompt',
+      aiRawPlaceholder: 'Paste a prompt copied from a web page here. Extra line breaks, navigation text, or messy Markdown are fine…',
+      aiRawCount: '{count} / {max} chars',
+      aiAction: 'Polish and add with AI',
+      aiGeneratingButton: 'AI is organizing…',
+      aiSavingButton: 'Saving…',
+      aiRetrySave: 'Retry saving AI result',
+      aiGeneratingTitle: 'AI is polishing and categorizing',
+      aiGeneratingHint: 'Cleaning web clutter, repairing formatting, and choosing a category and tags. This usually takes a few seconds.',
+      aiSavingTitle: 'Saving to your prompt library',
+      aiSavingHint: 'AI finished the draft. Writing it to your local library now.',
+      aiAddedNotice: 'AI organized and added “{title}”.',
+      aiValidationEmpty: 'Paste the prompt you want to organize first.',
+      aiValidationTooLong: 'This is too long. Shorten it to at most {max} characters and try again.',
+      aiBusyNotice: 'AI is still working on this text. Wait for it to finish, or choose Cancel to abort the call and discard this input.',
+      aiUnsavedNotice: 'This AI content has not been added as a template. Finish adding it, or choose Cancel to discard this input and any generated AI result.',
+      aiDiscardResult: 'Discard AI result',
+      aiErrLimitReached: 'The library has reached its 500-template limit. Delete some templates before adding one with AI.',
+      aiErrNotConfigured: 'No default model is available. Configure and select a model in DSH first.',
+      aiErrProvider: 'Model call failed: {message}',
+      aiErrInvalidResponse: 'AI returned something that could not be parsed. Please try again.',
+      aiErrTruncated: 'AI output was truncated, likely because the text is too long. Shorten the source and try again.',
+      aiErrTooLongOutput: 'The organized prompt exceeds the length limit. Shorten the source and try again.',
+      aiErrTimeout: 'AI took too long to respond. Please try again later.',
+      aiErrNetwork: 'Could not reach the DSH host or the model request was interrupted. Please try again.',
+      aiErrGeneric: 'AI organization failed: {message}',
+      aiFailedFallback: 'AI organization failed. Please try again.',
       storageNote: 'Stored locally on this device. Nothing is uploaded.',
     }
 
@@ -390,6 +457,13 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function IconSparkles(props) {
+      return h(Svg, props,
+        h('path', { d: 'M10.5 3.5 12.4 8.6 17.5 10.5 12.4 12.4 10.5 17.5 8.6 12.4 3.5 10.5 8.6 8.6 10.5 3.5Z' }),
+        h('path', { d: 'm18.5 13.5.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z' }),
+      )
+    }
+
     const CSS = `
 .pv-trigger{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:999px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 26%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent);color:var(--dsw-alias-brand-primary);font:inherit;font-size:12.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;flex:0 0 auto;transition:background .15s ease,border-color .15s ease;}
 .pv-trigger:hover{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 17%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 38%,transparent);}
@@ -521,6 +595,28 @@ window.__ModuleLoader__.load({
 .pv-select{cursor:pointer;}
 .pv-textarea{resize:vertical;min-height:230px;padding:11px 13px;line-height:1.75;}
 .pv-editor-footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:13px 22px;border-top:1px solid var(--dsw-alias-border-l1);background:color-mix(in srgb,var(--dsw-alias-label-primary) 3%,var(--dsw-alias-bg-layer-1));flex:0 0 auto;}
+.pv-ai-open-btn{height:32px;padding:0 11px;gap:6px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 24%,transparent);border-radius:9px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 9%,transparent);color:var(--dsw-alias-label-primary);font-size:12.5px;font-weight:600;flex:0 0 auto;}
+.pv-ai-open-btn svg{color:var(--dsw-alias-brand-primary);flex:0 0 auto;}
+.pv-ai-open-btn:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-brand-primary) 16%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 38%,transparent);}
+.pv-ai{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0;background:var(--dsw-alias-bg-layer-1);}
+.pv-ai-body{display:flex;flex:1 1 auto;min-height:0;min-width:0;}
+.pv-ai-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding:22px 24px 18px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--dsw-alias-label-primary) 22%,transparent) transparent;}
+.pv-ai-scroll > *{width:100%;max-width:820px;margin-left:auto;margin-right:auto;}
+.pv-ai-head{display:flex;flex-direction:column;gap:4px;margin-bottom:14px;}
+.pv-ai-title-row{display:flex;align-items:center;gap:8px;}
+.pv-ai-icon{width:28px;height:28px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;color:var(--dsw-alias-brand-primary);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent);}
+.pv-ai-privacy{display:flex;align-items:flex-start;gap:8px;margin-bottom:14px;padding:10px 12px;border-radius:11px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 18%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 6%,transparent);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6;}
+.pv-ai-privacy svg{flex:0 0 auto;margin-top:3px;color:var(--dsw-alias-brand-primary);}
+.pv-ai-field{display:flex;flex-direction:column;gap:7px;margin-bottom:12px;}
+.pv-ai-textarea{min-height:270px;resize:vertical;}
+.pv-ai-textarea[readonly]{opacity:.72;cursor:default;background:color-mix(in srgb,var(--dsw-alias-bg-base) 94%,var(--dsw-alias-label-primary));}
+.pv-ai-progress{display:flex;align-items:flex-start;gap:11px;margin-top:4px;padding:12px 13px;border-radius:11px;border:1px solid var(--dsw-alias-border-l1);background:color-mix(in srgb,var(--dsw-alias-label-primary) 3%,var(--dsw-alias-bg-layer-1));}
+.pv-ai-progress .pv-spinner{width:20px;height:20px;border-width:2px;margin:1px 0 0;flex:0 0 auto;}
+.pv-ai-progress strong{display:block;font-size:12.5px;font-weight:650;line-height:1.5;color:var(--dsw-alias-label-primary);}
+.pv-ai-progress p{margin:2px 0 0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);}
+.pv-ai-submit{gap:6px;}
+.pv-ai-submit .pv-spinner{width:14px;height:14px;border-width:2px;margin:0;border-color:color-mix(in srgb,var(--dsw-alias-bg-base) 28%,transparent);border-top-color:var(--dsw-alias-bg-base);}
+.pv-ai .pv-editor-footer{flex-wrap:wrap;row-gap:8px;}
 .pv-state{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:32px;text-align:center;min-height:220px;}
 .pv-spinner{width:26px;height:26px;border-radius:50%;border:2.5px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 20%,transparent);border-top-color:var(--dsw-alias-brand-primary);animation:pv-spin .8s linear infinite;margin-bottom:4px;}
 .pv-state-title{font-size:14.5px;font-weight:650;color:var(--dsw-alias-label-primary);}
@@ -584,6 +680,10 @@ window.__ModuleLoader__.load({
   .pv-editor-scroll{padding:16px 15px 14px;}
   .pv-editor-footer{padding:10px 13px;padding-bottom:max(10px,env(safe-area-inset-bottom));}
   .pv-textarea{min-height:180px;}
+  .pv-ai-open-btn{height:30px;padding:0 9px;font-size:12px;}
+  .pv-ai-scroll{padding:16px 15px 14px;}
+  .pv-ai-privacy{padding:9px 10px;font-size:11.5px;}
+  .pv-ai-textarea{min-height:200px;}
   .pv-toast{bottom:20px;font-size:12.5px;padding:9px 14px;}
 }
 @media (max-width:420px){
@@ -643,6 +743,49 @@ window.__ModuleLoader__.load({
       }
       if (!payload || typeof payload !== 'object') throw new Error(`HTTP ${response.status}`)
       return { status: response.status, payload }
+    }
+
+    function aiRequestError(code, message) {
+      const error = new Error(message || 'AI request failed')
+      error.name = 'AiRequestError'
+      error.code = code || 'ai-request-failed'
+      return error
+    }
+
+    async function organizeWithAi(text, signal) {
+      const response = await fetch(AI_API, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal,
+        body: JSON.stringify({ text }),
+      })
+      let payload
+      try {
+        payload = await response.json()
+      } catch {
+        throw aiRequestError('ai-invalid-response', `HTTP ${response.status}`)
+      }
+      if (!response.ok || !payload || payload.ok !== true || !payload.result) {
+        throw aiRequestError(payload?.error?.code || 'ai-request-failed', payload?.error?.message || `HTTP ${response.status}`)
+      }
+      return payload.result
+    }
+
+    function aiErrorMessage(error, t) {
+      const code = error?.code
+      if (code === 'invalid-input') return t('aiValidationEmpty')
+      if (code === 'input-too-long' || code === 'payload-too-large') return t('aiValidationTooLong', { max: MAX_AI_INPUT })
+      if (code === 'ai-not-configured') return t('aiErrNotConfigured')
+      if (code === 'ai-provider-error') return t('aiErrProvider', { message: messageOf(error, t('aiFailedFallback')) })
+      if (code === 'ai-invalid-response') return t('aiErrInvalidResponse')
+      if (code === 'ai-output-truncated') return t('aiErrTruncated')
+      if (code === 'ai-output-too-long') return t('aiErrTooLongOutput')
+      if (code === 'ai-timeout') return t('aiErrTimeout')
+      if (code === 'ai-request-failed' || code === 'ai-request-failed-network') return t('aiErrNetwork')
+      if (error instanceof TypeError && !code) return t('aiErrNetwork')
+      return t('aiErrGeneric', { message: messageOf(error, t('aiFailedFallback')) })
     }
 
     class PromptVaultBoundary extends React.Component {
@@ -802,6 +945,10 @@ window.__ModuleLoader__.load({
 
       const [addingCategory, setAddingCategory] = useState(false)
       const [categoryDraft, setCategoryDraft] = useState('')
+      const [aiRaw, setAiRaw] = useState('')
+      const [aiResult, setAiResult] = useState(null)
+      const [aiStage, setAiStage] = useState(null)
+      const [aiError, setAiError] = useState('')
 
       const dialogRef = useRef(null)
       const searchRef = useRef(null)
@@ -811,6 +958,10 @@ window.__ModuleLoader__.load({
       const addCategoryRef = useRef(null)
       const tagsRef = useRef(null)
       const retryRef = useRef(null)
+      const aiInputRef = useRef(null)
+      const aiAbortRef = useRef(null)
+      const aiBusyRef = useRef(false)
+      const aiDraftIdRef = useRef(null)
 
       useEffect(() => {
         const controller = new AbortController()
@@ -844,6 +995,8 @@ window.__ModuleLoader__.load({
         document.body.style.overflow = 'hidden'
         return () => { document.body.style.overflow = previous }
       }, [])
+
+      useEffect(() => () => { aiAbortRef.current?.abort() }, [])
 
       useEffect(() => {
         if (loadState !== 'ready') return undefined
@@ -879,12 +1032,28 @@ window.__ModuleLoader__.load({
           if (!root || (activeElement && activeElement !== root && root.contains(activeElement))) return
           const target = loadState === 'error'
             ? retryRef.current
-            : mode === 'preview' ? searchRef.current : titleRef.current
+            : mode === 'preview' ? searchRef.current : mode === 'ai' ? aiInputRef.current : titleRef.current
           if (target) target.focus({ preventScroll: true })
           else root.focus({ preventScroll: true })
         })
         return () => cancelAnimationFrame(frame)
       }, [library, mode, notice, loadState])
+
+      useEffect(() => {
+        if (mode !== 'ai') return undefined
+        const frame = requestAnimationFrame(() => {
+          const root = dialogRef.current
+          if (!root) return
+          const activeElement = document.activeElement
+          const lost = !activeElement || activeElement === document.body
+            || activeElement === root || activeElement.disabled === true
+            || !root.contains(activeElement)
+          if ((aiStage !== null || aiError) && lost && aiInputRef.current) {
+            aiInputRef.current.focus({ preventScroll: true })
+          }
+        })
+        return () => cancelAnimationFrame(frame)
+      }, [mode, aiStage, aiError])
 
       const templates = library ? library.templates : []
       const normalizedQuery = query.trim().toLocaleLowerCase()
@@ -930,6 +1099,7 @@ window.__ModuleLoader__.load({
       }, [selectedId, activeFilter, query])
 
       const locked = mode !== 'preview' || saving
+      const aiGenerating = aiStage !== null
 
       function categoryNameOf(template) {
         if (!library) return ''
@@ -1024,6 +1194,145 @@ window.__ModuleLoader__.load({
         setDirty(false)
         setFormError('')
         setNotice(null)
+      }
+
+      function startAiImport() {
+        if (locked) return
+        aiDraftIdRef.current = null
+        setAiRaw('')
+        setAiResult(null)
+        setAiStage(null)
+        setAiError('')
+        setDirty(false)
+        setMode('ai')
+        setEditingId(null)
+        setFormError('')
+        setConfirmDelete(false)
+        setNotice(null)
+        setAddingCategory(false)
+        setCategoryDraft('')
+        requestAnimationFrame(() => {
+          if (aiInputRef.current) aiInputRef.current.focus({ preventScroll: true })
+        })
+      }
+
+      function cancelAiImport() {
+        if (savingRef.current) return
+        aiBusyRef.current = false
+        aiDraftIdRef.current = null
+        if (aiAbortRef.current) {
+          aiAbortRef.current.abort()
+          aiAbortRef.current = null
+        }
+        setAiStage(null)
+        setAiRaw('')
+        setAiResult(null)
+        setAiError('')
+        setDirty(false)
+        setNotice(null)
+        setMode('preview')
+      }
+
+      async function runAiOrganize() {
+        if (aiStage !== null || aiBusyRef.current || savingRef.current || !library) return
+        const source = aiRaw.trim()
+        if (!source) {
+          setAiError(t('aiValidationEmpty'))
+          if (aiInputRef.current) aiInputRef.current.focus({ preventScroll: true })
+          return
+        }
+        if (charLength(source) > MAX_AI_INPUT) {
+          setAiError(t('aiValidationTooLong', { max: MAX_AI_INPUT }))
+          return
+        }
+        if (library.templates.length >= MAX_TEMPLATES) {
+          setAiError(t('aiErrLimitReached'))
+          return
+        }
+        aiBusyRef.current = true
+        setAiError('')
+        setNotice(null)
+        let result = aiResult
+        if (!result) {
+          const controller = new AbortController()
+          aiAbortRef.current = controller
+          setAiStage('thinking')
+          try {
+            result = await organizeWithAi(aiRaw, controller.signal)
+            if (controller.signal.aborted) {
+              aiBusyRef.current = false
+              return
+            }
+            setAiResult(result)
+          } catch (error) {
+            if (controller.signal.aborted || error?.name === 'AbortError') {
+              aiBusyRef.current = false
+              return
+            }
+            aiAbortRef.current = null
+            aiBusyRef.current = false
+            setAiStage(null)
+            setAiError(aiErrorMessage(error, t))
+            return
+          }
+          aiAbortRef.current = null
+        }
+        if (!result) {
+          aiBusyRef.current = false
+          setAiStage(null)
+          return
+        }
+        setAiStage('saving')
+        if (!aiDraftIdRef.current) aiDraftIdRef.current = makeId('tpl')
+        const id = aiDraftIdRef.current
+        let savedTemplate = library.templates.find(template => template.id === id)
+        if (!savedTemplate) {
+          const draft = {
+            ...library,
+            templates: [...library.templates, {
+              id,
+              title: result.title,
+              description: result.description,
+              categoryId: result.categoryId,
+              tags: result.tags,
+              favorite: false,
+              builtin: false,
+              content: result.content,
+            }],
+          }
+          const saved = await commit(draft)
+          if (!saved) {
+            // Keep the raw input, AI result and stable id so a conflict or
+            // transient failure can retry without another model call or a
+            // duplicate if the previous write reached the Host.
+            aiBusyRef.current = false
+            setAiStage(null)
+            return
+          }
+          savedTemplate = saved.templates.find(template => template.id === id)
+          if (!savedTemplate) {
+            aiBusyRef.current = false
+            setAiStage(null)
+            setAiError(t('saveNotApplied'))
+            return
+          }
+        }
+        setNotice({ kind: 'success', text: t('aiAddedNotice', { title: savedTemplate.title }) })
+        setMode('preview')
+        setEditingId(null)
+        setDirty(false)
+        setFormError('')
+        setAiRaw('')
+        setAiResult(null)
+        setAiError('')
+        setAiStage(null)
+        aiBusyRef.current = false
+        aiDraftIdRef.current = null
+        setQuery('')
+        setActiveFilter(previous => (
+          previous === ALL || previous === savedTemplate.categoryId
+        ) ? previous : ALL)
+        setSelectedId(savedTemplate.id)
       }
 
       function updateField(field, value) {
@@ -1287,6 +1596,10 @@ window.__ModuleLoader__.load({
 
       function requestClose() {
         if (savingRef.current) return
+        if (mode === 'ai' && (aiGenerating || dirty || aiResult)) {
+          setNotice({ kind: 'info', text: t(aiGenerating ? 'aiBusyNotice' : 'aiUnsavedNotice') })
+          return
+        }
         if (mode !== 'preview' && dirty) {
           setNotice({ kind: 'info', text: t('unsavedNotice') })
           return
@@ -1359,6 +1672,9 @@ window.__ModuleLoader__.load({
           )
         }
         if (!library) return null
+        if (mode === 'ai') {
+          return h('div', { className: 'pv-body pv-ai-body' }, renderAi())
+        }
         return h('div', { className: 'pv-body' },
           renderSidebar(),
           renderListPane(),
@@ -1669,6 +1985,100 @@ window.__ModuleLoader__.load({
         )
       }
 
+      function renderAi() {
+        const busy = aiStage !== null
+        const buttonText = aiStage === 'thinking'
+          ? t('aiGeneratingButton')
+          : aiStage === 'saving'
+            ? t('aiSavingButton')
+            : aiResult ? t('aiRetrySave') : t('aiAction')
+        return h('form', {
+          className: 'pv-ai',
+          noValidate: true,
+          onSubmit: event => {
+            event.preventDefault()
+            if (aiStage === null) void runAiOrganize()
+          },
+        },
+        h('div', { className: 'pv-ai-scroll' },
+          h('div', { className: 'pv-ai-head' },
+            h('div', { className: 'pv-ai-title-row' },
+              h('span', { className: 'pv-ai-icon', 'aria-hidden': true }, h(IconSparkles, { size: 17 })),
+              h('h3', { className: 'pv-editor-title' }, t('aiTitle')),
+            ),
+            h('p', { className: 'pv-editor-sub' }, t('aiSubtitle')),
+          ),
+          h('div', { className: 'pv-ai-privacy', id: 'pv-ai-privacy' },
+            h(IconInfo, { size: 15 }),
+            h('span', null, t('aiPrivacy')),
+          ),
+          aiError ? h('div', { id: 'pv-ai-error', className: 'pv-form-error', role: 'alert' },
+            h(IconAlert, { size: 15 }), h('span', null, aiError)) : null,
+          h('div', { className: 'pv-ai-field' },
+            h('label', { className: 'pv-field-label', htmlFor: 'pv-ai-raw' },
+              t('aiRawLabel'),
+              h('span', { className: 'pv-field-count' }, t('aiRawCount', {
+                count: aiRaw.length,
+                max: MAX_AI_INPUT,
+              })),
+            ),
+            h('textarea', {
+              id: 'pv-ai-raw',
+              ref: aiInputRef,
+              className: 'pv-textarea pv-ai-textarea',
+              value: aiRaw,
+              rows: 12,
+              maxLength: MAX_AI_INPUT,
+              placeholder: t('aiRawPlaceholder'),
+              readOnly: busy,
+              spellCheck: false,
+              required: true,
+              'aria-required': 'true',
+              'aria-busy': busy,
+              'aria-label': t('aiRawLabel'),
+              'aria-describedby': aiError ? 'pv-ai-error' : 'pv-ai-privacy',
+              onChange: event => {
+                setAiRaw(event.target.value)
+                aiDraftIdRef.current = null
+                setAiResult(null)
+                setAiError('')
+                setDirty(true)
+                setNotice(current => (current && current.kind === 'info' ? null : current))
+              },
+              onKeyDown: event => {
+                if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
+                event.preventDefault()
+                if (aiStage === null) void runAiOrganize()
+              },
+            }),
+          ),
+          busy ? h('div', { className: 'pv-ai-progress', role: 'status', 'aria-live': 'polite' },
+            h('div', { className: 'pv-spinner', 'aria-hidden': true }),
+            h('div', null,
+              h('strong', null, aiStage === 'thinking' ? t('aiGeneratingTitle') : t('aiSavingTitle')),
+              h('p', null, aiStage === 'thinking' ? t('aiGeneratingHint') : t('aiSavingHint')),
+            ),
+          ) : null,
+        ),
+        h('div', { className: 'pv-editor-footer' },
+          h('button', {
+            type: 'button',
+            className: 'pv-btn pv-btn-secondary',
+            disabled: aiStage === 'saving' || saving,
+            onClick: cancelAiImport,
+          }, aiResult ? t('aiDiscardResult') : t('cancel')),
+          h('button', {
+            type: 'submit',
+            className: 'pv-btn pv-btn-primary pv-ai-submit',
+            disabled: busy || saving || !aiRaw.trim(),
+          },
+          busy ? h('span', { className: 'pv-spinner', 'aria-hidden': true }) : h(IconSparkles, { size: 16 }),
+          h('span', null, buttonText),
+          ),
+        ),
+        )
+      }
+
       function renderEditor() {
         if (!form) return null
         const titleInvalid = formError === t('validationTitle')
@@ -1810,6 +2220,13 @@ window.__ModuleLoader__.load({
           h('h2', { id: 'pv-dialog-title', className: 'pv-title' }, t('dialogTitle')),
           h('p', { id: 'pv-dialog-subtitle', className: 'pv-subtitle' }, t('dialogSubtitle')),
         ),
+        mode === 'preview' ? h('button', {
+          type: 'button',
+          className: 'pv-btn pv-ai-open-btn',
+          disabled: saving,
+          title: t('aiOpenTitle'),
+          onClick: startAiImport,
+        }, h(IconSparkles, { size: 16 }), h('span', null, t('headerAiOpen'))) : null,
         h('button', {
           type: 'button',
           className: 'pv-close',

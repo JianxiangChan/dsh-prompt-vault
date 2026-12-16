@@ -1,8 +1,8 @@
 {
   "name": "dsh-prompt-vault-plugin",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
-  "description": "A local prompt template library for the DeepSeek Harness composer: categories, search, full preview, editing, and caret insertion.",
+  "description": "A local prompt template library for the DeepSeek Harness composer with categories, search, preview, caret insertion, and optional AI polish-and-file for prompts copied from the web.",
   "license": "MIT",
   "author": {
     "name": "JianxiangChan",
@@ -22,6 +22,8 @@
     "deepseek-harness",
     "prompt-templates",
     "prompt-library",
+    "prompt-engineering",
+    "ai-assistant",
     "composer"
   ],
   "engines": {
