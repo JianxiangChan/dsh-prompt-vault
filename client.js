@@ -22,6 +22,7 @@ window.__ModuleLoader__.load({
     const NS = 'promptVault'
     const API = '/prompt-vault/api/library'
     const AI_API = '/prompt-vault/api/ai/organize'
+    const TRANSFER_API = '/prompt-vault/api/transfer'
     const ALL = '__all__'
     const FAVORITES = '__favorites__'
     const GENERAL = 'general'
@@ -34,6 +35,7 @@ window.__ModuleLoader__.load({
     const MAX_CATEGORIES = 50
     const MAX_TEMPLATES = 500
     const MAX_AI_INPUT = 6000
+    const MAX_BACKUP_BYTES = 32 * 1024 * 1024
 
     const DICT_ZH = {
       trigger: '模板',
@@ -150,6 +152,67 @@ window.__ModuleLoader__.load({
       aiErrNetwork: '无法连接到 DSH 宿主或模型请求被中断，请重试。',
       aiErrGeneric: 'AI 整理失败：{message}',
       aiFailedFallback: 'AI 整理失败，请稍后重试。',
+      backupTitle: 'JSON 备份',
+      backupImport: '导入备份',
+      backupExport: '导出备份',
+      backupImportTitle: '导入 JSON 备份，写入前先校验和预览',
+      backupExportTitle: '将整个模板库导出为版本化 JSON 备份',
+      backupExporting: '导出中…',
+      exportedNotice: '已生成并请求下载 JSON 备份（{templates} 条模板、{categories} 个分类）。若出现保存对话框，请选择位置并确认保存。',
+      exportFailed: '导出失败：{message}',
+      importTitle: '导入 JSON 备份',
+      importSubtitle: '选择从 Prompt Vault 导出的 JSON 备份。先校验格式、版本与内容，再显示合并或替换预览，只有你确认后才会写入。',
+      importChooseFile: '选择 JSON 文件',
+      importOrPaste: '也可以直接粘贴备份 JSON 内容',
+      importPastePlaceholder: '在此粘贴 Prompt Vault 导出的 JSON 备份…',
+      importValidate: '校验并生成预览',
+      importFileHint: '仅接受本插件的 .json 备份，最大 32 MiB。打开文件和粘贴内容都不会自动写入模板库。',
+      importReading: '正在读取文件…',
+      importValidating: '正在校验格式、版本与内容…',
+      importSaving: '正在写入模板库…',
+      importCancel: '取消',
+      importErrTooLarge: '文件过大，最大支持 32 MiB 的 JSON 备份。',
+      importErrEmpty: '备份内容为空，请选择有效的 JSON 备份文件。',
+      importErrJson: '格式错误：这不是有效的 JSON，文件可能已损坏或未完整保存。',
+      importErrRead: '无法读取该文件：{message}',
+      importErrInvalidFormat: '格式校验失败：这不是 Prompt Vault 的备份文件（format 标识或导出时间不正确）。',
+      importErrInvalidVersion: '版本校验失败：备份的 formatVersion 缺失或不是有效的正整数。',
+      importErrUnsupportedVersion: '版本不受支持：备份格式版本为 {found}，当前插件仅支持版本 {supported}。请升级 Prompt Vault 后再导入。',
+      importErrInvalidContent: '内容校验失败：{detail}',
+      importErrNetwork: '无法连接到 DSH 宿主，请确认插件正在运行后重试。',
+      importErrFailed: '导入失败：{message}',
+      importStaleNotice: '导入预览已过期：模板库在预览后被其他操作更新，本次没有写入。请重新点击「校验并生成预览」，核对最新数量与标题后再确认。',
+      importPreviewTitle: '校验通过，请确认后再导入',
+      importPreviewSubtitle: '当前尚未写入任何内容。请核对数量与标题，再选择导入方式并确认。',
+      importExportedAt: '导出时间：{date}',
+      importFileSource: '来源文件：{name}',
+      importSourceSummary: '备份共含 {templates} 条模板（自定义 {custom} 条）、{categories} 个分类、{favorites} 条收藏。',
+      importModeTitle: '选择导入方式',
+      importModeMerge: '合并导入（推荐）',
+      importModeMergeHint: '只新增当前不存在的模板和分类，不覆盖、不删除现有内容。已存在的相同 ID 条目保留本地版本，并在下方列出标题。',
+      importModeReplace: '替换现有模板库',
+      importModeReplaceHint: '用备份完整替换当前模板库，包括模板、自定义分类和收藏状态。现有内容会被覆盖，无法自动撤销。',
+      importMergeSummary: '合并预览：将新增 {added} 条模板，已存在并保留 {present} 条',
+      importMergeCategories: '分类：将新增 {added} 个，已存在 {present} 个',
+      importMergeLimit: '另有 {count} 条模板因达到 {max} 条上限而跳过。',
+      importReplaceSummary: '替换预览：将写入备份中的 {incoming} 条模板、{categories} 个分类，覆盖当前的 {current} 条模板。',
+      importNewTemplates: '将新增的模板标题（{count}）',
+      importPresentTemplates: '已存在、合并时保留本地内容（{count}）',
+      importLimitTemplates: '超出容量而跳过（{count}）',
+      importReplaceTemplates: '将写入的模板标题（{count}）',
+      importNewCategories: '将新增的分类：{names}',
+      importRemapTitle: '分类映射提示',
+      importRemapMatched: '备份分类「{name}」与现有分类同名，相关新增模板将归入现有分类「{target}」。',
+      importRemapConflict: '备份分类「{name}」与现有分类 ID 冲突但名称不同，相关新增模板将归入「{target}」。',
+      importRemapCapacity: '分类数量已达上限，备份分类「{name}」无法新增，相关新增模板将归入「{target}」。',
+      importRemapAffected: '受影响的新增模板：{titles}',
+      importReplaceWarning: '确认后会先移除当前模板库，再写入备份中的内容。此操作无法自动撤销。',
+      importConfirmMerge: '确认合并导入',
+      importConfirmReplace: '确认替换导入',
+      importConfirmedMergeNotice: '合并完成：新增 {added} 条模板、{categories} 个分类；已存在并保留 {present} 条模板。',
+      importConfirmedReplaceNotice: '替换完成：已从备份恢复 {templates} 条模板、{categories} 个分类。',
+      importBusyNotice: '正在校验或导入备份。请等待完成，或在校验阶段点击「取消」返回预览。',
+      importUnsavedNotice: '导入尚未确认，模板库没有被修改。请选择方式并确认，或点击「取消」返回预览。',
       storageNote: '模板保存在本机，不会上传。',
     }
 
@@ -268,6 +331,67 @@ window.__ModuleLoader__.load({
       aiErrNetwork: 'Could not reach the DSH host or the model request was interrupted. Please try again.',
       aiErrGeneric: 'AI organization failed: {message}',
       aiFailedFallback: 'AI organization failed. Please try again.',
+      backupTitle: 'JSON backup',
+      backupImport: 'Import',
+      backupExport: 'Export',
+      backupImportTitle: 'Import a JSON backup with validation and a preview before anything is written',
+      backupExportTitle: 'Export the entire prompt library as a versioned JSON backup',
+      backupExporting: 'Exporting…',
+      exportedNotice: 'A download of the JSON backup was requested ({templates} templates, {categories} categories). If a save dialog appears, choose a location and confirm to finish saving it.',
+      exportFailed: 'Export failed: {message}',
+      importTitle: 'Import JSON backup',
+      importSubtitle: 'Choose a JSON backup exported from Prompt Vault. Its format, version, and content are validated first; nothing is written until you confirm the preview.',
+      importChooseFile: 'Choose JSON file',
+      importOrPaste: 'Or paste the backup JSON directly',
+      importPastePlaceholder: 'Paste a JSON backup exported from Prompt Vault here…',
+      importValidate: 'Validate and preview',
+      importFileHint: 'Only .json backups from this plugin are accepted, up to 32 MiB. Choosing a file or pasting text never writes to your library automatically.',
+      importReading: 'Reading file…',
+      importValidating: 'Validating format, version, and content…',
+      importSaving: 'Writing to your library…',
+      importCancel: 'Cancel',
+      importErrTooLarge: 'This file is too large. JSON backups can be at most 32 MiB.',
+      importErrEmpty: 'The backup is empty. Choose a valid JSON backup.',
+      importErrJson: 'Invalid format: this is not valid JSON. The file may be damaged or incompletely saved.',
+      importErrRead: 'Could not read this file: {message}',
+      importErrInvalidFormat: 'Format check failed: this is not a Prompt Vault backup (the format marker or export timestamp is missing or incorrect).',
+      importErrInvalidVersion: 'Version check failed: formatVersion is missing or is not a positive integer.',
+      importErrUnsupportedVersion: 'Unsupported version: this backup uses format version {found}, but this plugin supports only version {supported}. Upgrade Prompt Vault before importing it.',
+      importErrInvalidContent: 'Content check failed: {detail}',
+      importErrNetwork: 'Could not reach the DSH host. Make sure the plugin is running and try again.',
+      importErrFailed: 'Import failed: {message}',
+      importStaleNotice: 'This import preview is stale: the library changed after it was generated, so nothing was written. Choose Validate and preview again, then review the latest counts and titles before confirming.',
+      importPreviewTitle: 'Validation passed — review before importing',
+      importPreviewSubtitle: 'Nothing has been written yet. Check the counts and titles, then choose an import mode and confirm.',
+      importExportedAt: 'Exported: {date}',
+      importFileSource: 'Source file: {name}',
+      importSourceSummary: 'The backup contains {templates} templates ({custom} custom), {categories} categories, and {favorites} favorites.',
+      importModeTitle: 'Choose how to import',
+      importModeMerge: 'Merge into library (recommended)',
+      importModeMergeHint: 'Only adds missing templates and categories. Existing content is never overwritten or deleted. Entries with an ID already present keep the local version and are listed below by title.',
+      importModeReplace: 'Replace the existing library',
+      importModeReplaceHint: 'Replaces the entire library with the backup, including templates, custom categories, and favorites. Current content is overwritten and cannot be restored automatically.',
+      importMergeSummary: 'Merge preview: {added} templates will be added; {present} already exist and will be kept',
+      importMergeCategories: 'Categories: {added} will be added; {present} already exist',
+      importMergeLimit: '{count} more templates will be skipped because the {max}-template limit would be reached.',
+      importReplaceSummary: 'Replace preview: {incoming} templates and {categories} categories from the backup will replace the current {current} templates.',
+      importNewTemplates: 'Templates to add ({count})',
+      importPresentTemplates: 'Already present — local versions kept during merge ({count})',
+      importLimitTemplates: 'Skipped at capacity ({count})',
+      importReplaceTemplates: 'Templates that will be written ({count})',
+      importNewCategories: 'New categories: {names}',
+      importRemapTitle: 'Category mapping notice',
+      importRemapMatched: 'Backup category “{name}” has the same name as an existing category, so affected new templates will use the existing category “{target}”.',
+      importRemapConflict: 'Backup category “{name}” collides with an existing category ID but has a different name, so affected new templates will use “{target}”.',
+      importRemapCapacity: 'The category limit has been reached, so backup category “{name}” cannot be added and affected new templates will use “{target}”.',
+      importRemapAffected: 'Affected templates being added: {titles}',
+      importReplaceWarning: 'Confirming removes the current library first and then writes the backup. This cannot be undone automatically.',
+      importConfirmMerge: 'Confirm merge import',
+      importConfirmReplace: 'Confirm replace import',
+      importConfirmedMergeNotice: 'Merge complete: added {added} templates and {categories} categories; kept {present} existing templates.',
+      importConfirmedReplaceNotice: 'Replace complete: restored {templates} templates and {categories} categories from the backup.',
+      importBusyNotice: 'The backup is being validated or imported. Wait for it to finish, or choose Cancel during validation to return to the preview.',
+      importUnsavedNotice: 'The import has not been confirmed and the library is unchanged. Choose a mode and confirm, or choose Cancel to return to the preview.',
       storageNote: 'Stored locally on this device. Nothing is uploaded.',
     }
 
@@ -464,6 +588,20 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function IconDownload(props) {
+      return h(Svg, props,
+        h('path', { d: 'M12 4v11M7.5 10.5 12 15l4.5-4.5' }),
+        h('path', { d: 'M5 20h14' }),
+      )
+    }
+
+    function IconUpload(props) {
+      return h(Svg, props,
+        h('path', { d: 'M12 16V5M7.5 9.5 12 5l4.5 4.5' }),
+        h('path', { d: 'M5 20h14' }),
+      )
+    }
+
     const CSS = `
 .pv-trigger{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:999px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 26%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent);color:var(--dsw-alias-brand-primary);font:inherit;font-size:12.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;flex:0 0 auto;transition:background .15s ease,border-color .15s ease;}
 .pv-trigger:hover{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 17%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 38%,transparent);}
@@ -508,6 +646,14 @@ window.__ModuleLoader__.load({
 .pv-add-cat-input:focus{border-color:var(--dsw-alias-brand-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-brand-primary) 16%,transparent);}
 .pv-add-cat-actions{display:flex;gap:6px;}
 .pv-add-cat-actions .pv-btn{flex:1 1 0;padding:0 6px;}
+.pv-backup{margin-top:10px;padding-top:10px;border-top:1px solid var(--dsw-alias-border-l1);}
+.pv-backup-title{padding:0 3px 6px;font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary);}
+.pv-backup-actions{display:flex;gap:6px;}
+.pv-backup-btn{flex:1 1 0;min-width:0;height:30px;display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:0 4px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;font-weight:550;line-height:1;white-space:nowrap;cursor:pointer;transition:background .12s ease,border-color .12s ease,color .12s ease;}
+.pv-backup-btn:hover:not(:disabled){color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l2);background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,var(--dsw-alias-bg-base));}
+.pv-backup-btn:disabled{opacity:.5;cursor:default;}
+.pv-backup-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;}
+.pv-backup-btn span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .pv-pane-locked{opacity:.6;pointer-events:none;user-select:none;}
 .pv-list-pane{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);}
 .pv-list-toolbar{display:flex;align-items:center;gap:8px;padding:14px 12px 10px;flex:0 0 auto;}
@@ -617,6 +763,71 @@ window.__ModuleLoader__.load({
 .pv-ai-submit{gap:6px;}
 .pv-ai-submit .pv-spinner{width:14px;height:14px;border-width:2px;margin:0;border-color:color-mix(in srgb,var(--dsw-alias-bg-base) 28%,transparent);border-top-color:var(--dsw-alias-bg-base);}
 .pv-ai .pv-editor-footer{flex-wrap:wrap;row-gap:8px;}
+.pv-import-body{display:flex;flex:1 1 auto;min-height:0;min-width:0;}
+.pv-import{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0;background:var(--dsw-alias-bg-layer-1);}
+.pv-import-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding:22px 24px 18px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--dsw-alias-label-primary) 22%,transparent) transparent;}
+.pv-import-scroll > *{width:100%;max-width:820px;margin-left:auto;margin-right:auto;}
+.pv-import-head{display:flex;flex-direction:column;gap:4px;margin-bottom:14px;}
+.pv-file-input{display:none;}
+.pv-import-pick{display:flex;flex-direction:column;gap:10px;}
+.pv-import-drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;width:100%;min-height:112px;padding:16px;border:1px dashed color-mix(in srgb,var(--dsw-alias-brand-primary) 38%,var(--dsw-alias-border-l2));border-radius:14px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 5%,transparent);color:var(--dsw-alias-brand-primary);font:inherit;cursor:pointer;transition:background .15s ease,border-color .15s ease;}
+.pv-import-drop:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-brand-primary) 9%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 58%,transparent);}
+.pv-import-drop:disabled{opacity:.72;cursor:default;}
+.pv-import-drop-label{font-size:13.5px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-primary);}
+.pv-import-drop-spinner{width:20px;height:20px;border-width:2px;margin:0;}
+.pv-import-file{display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:9px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.55;overflow-wrap:anywhere;}
+.pv-import-divider{display:flex;align-items:center;gap:10px;margin-top:3px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;}
+.pv-import-divider::before,.pv-import-divider::after{content:"";height:1px;background:var(--dsw-alias-border-l1);flex:1 1 auto;}
+.pv-import-textarea{min-height:160px;font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:12px;line-height:1.65;resize:vertical;}
+.pv-import-textarea[readonly]{opacity:.72;cursor:default;background:color-mix(in srgb,var(--dsw-alias-bg-base) 94%,var(--dsw-alias-label-primary));}
+.pv-import-pick .pv-ai-progress{margin-top:0;}
+.pv-import-verified{display:flex;align-items:flex-start;gap:10px;margin-bottom:12px;padding:12px 13px;border-radius:12px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-success-primary) 32%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 8%,var(--dsw-alias-bg-layer-1));}
+.pv-import-verified:focus{outline:none;}
+.pv-import-verified-icon{width:26px;height:26px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;color:var(--dsw-alias-state-success-primary);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);}
+.pv-import-verified strong{display:block;font-size:13.5px;font-weight:650;line-height:1.5;color:var(--dsw-alias-label-primary);}
+.pv-import-verified p{margin:3px 0 0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);}
+.pv-import-source{display:flex;flex-wrap:wrap;gap:4px 12px;margin:10px 0 12px;color:var(--dsw-alias-label-secondary);font-size:11.5px;line-height:1.55;}
+.pv-import-source p{flex:1 0 100%;margin:2px 0 0;color:var(--dsw-alias-label-primary);font-size:12.5px;line-height:1.6;}
+.pv-import-modes{display:flex;flex-direction:column;gap:7px;min-width:0;margin:0 0 12px;padding:0;border:0;}
+.pv-import-modes legend{padding:0;margin-bottom:7px;}
+.pv-import-mode{display:flex;align-items:flex-start;gap:9px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:11px;background:var(--dsw-alias-bg-layer-1);cursor:pointer;transition:background .12s ease,border-color .12s ease;}
+.pv-import-mode:hover{border-color:var(--dsw-alias-border-l2);background:color-mix(in srgb,var(--dsw-alias-label-primary) 3%,var(--dsw-alias-bg-layer-1));}
+.pv-import-mode input[type="radio"]{width:15px;height:15px;margin:2px 0 0;flex:0 0 auto;accent-color:var(--dsw-alias-brand-primary);cursor:pointer;}
+.pv-import-mode input[type="radio"]:disabled{cursor:default;}
+.pv-import-mode-text{display:flex;flex-direction:column;gap:2px;min-width:0;}
+.pv-import-mode-text strong{font-size:13px;font-weight:650;line-height:1.5;color:var(--dsw-alias-label-primary);}
+.pv-import-mode-text span{font-size:12px;line-height:1.55;color:var(--dsw-alias-label-secondary);}
+.pv-import-mode-active{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 42%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 7%,var(--dsw-alias-bg-layer-1));}
+.pv-import-mode-danger input[type="radio"]{accent-color:var(--dsw-alias-state-error-primary);}
+.pv-import-mode-danger.pv-import-mode-active{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 48%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 6%,var(--dsw-alias-bg-layer-1));}
+.pv-import-report{display:flex;flex-direction:column;gap:10px;margin-top:2px;padding:13px 14px;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 3%,var(--dsw-alias-bg-layer-1));}
+.pv-import-report-danger{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 26%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 4%,var(--dsw-alias-bg-layer-1));}
+.pv-import-counts{display:flex;flex-direction:column;gap:4px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.6;}
+.pv-import-counts strong{font-weight:650;}
+.pv-import-subcount{font-size:12px;color:var(--dsw-alias-label-secondary);}
+.pv-import-new-cats{font-size:12px;color:var(--dsw-alias-brand-primary);overflow-wrap:anywhere;}
+.pv-import-danger-text{font-size:12px;font-weight:550;color:var(--dsw-alias-state-error-primary);}
+.pv-import-warning{display:flex;align-items:flex-start;gap:7px;padding:9px 11px;border-radius:10px;color:var(--dsw-alias-label-primary);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 9%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 25%,transparent);font-size:12px;line-height:1.55;}
+.pv-import-warning svg{flex:0 0 auto;margin-top:2px;color:var(--dsw-alias-state-error-primary);}
+.pv-import-remaps{display:flex;flex-direction:column;gap:4px;padding:9px 11px;border-radius:10px;color:var(--dsw-alias-label-primary);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 6%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 20%,transparent);font-size:12px;line-height:1.6;}
+.pv-import-remaps-title{font-size:12px;font-weight:650;color:var(--dsw-alias-label-primary);}
+.pv-import-remaps-list{display:flex;flex-direction:column;gap:3px;margin:0;padding-left:16px;color:var(--dsw-alias-label-secondary);}
+.pv-import-remaps-list li{overflow-wrap:anywhere;}
+.pv-import-remap-titles{display:block;color:var(--dsw-alias-label-primary);}
+.pv-import-group{display:flex;flex-direction:column;gap:5px;min-width:0;}
+.pv-import-group-title{margin:0;font-size:12px;font-weight:600;line-height:1.55;color:var(--dsw-alias-label-secondary);}
+.pv-import-titles{display:flex;flex-direction:column;gap:3px;max-height:210px;margin:0;padding:0;list-style:none;overflow-y:auto;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--dsw-alias-label-primary) 22%,transparent) transparent;}
+.pv-import-titles li{position:relative;flex:0 0 auto;padding:5px 9px 5px 22px;border-radius:7px;font-size:12.5px;line-height:1.55;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;}
+.pv-import-titles li::before{content:"";position:absolute;left:10px;top:11px;width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.7;}
+.pv-import-tone-add li{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 8%,transparent);}
+.pv-import-tone-add li::before{background:var(--dsw-alias-brand-primary);opacity:1;}
+.pv-import-tone-present li{background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);color:var(--dsw-alias-label-secondary);}
+.pv-import-tone-skip li,.pv-import-tone-replace li{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent);}
+.pv-import-tone-skip li::before,.pv-import-tone-replace li::before{background:var(--dsw-alias-state-error-primary);opacity:1;}
+.pv-import-report .pv-ai-progress{margin-top:2px;}
+.pv-import-footer{flex-wrap:wrap;row-gap:8px;}
+.pv-import-confirm{gap:6px;}
+.pv-import-confirm .pv-spinner{width:14px;height:14px;border-width:2px;margin:0;border-color:color-mix(in srgb,var(--dsw-alias-bg-base) 28%,transparent);border-top-color:var(--dsw-alias-bg-base);}
 .pv-state{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:32px;text-align:center;min-height:220px;}
 .pv-spinner{width:26px;height:26px;border-radius:50%;border:2.5px solid color-mix(in srgb,var(--dsw-alias-brand-primary) 20%,transparent);border-top-color:var(--dsw-alias-brand-primary);animation:pv-spin .8s linear infinite;margin-bottom:4px;}
 .pv-state-title{font-size:14.5px;font-weight:650;color:var(--dsw-alias-label-primary);}
@@ -634,6 +845,9 @@ window.__ModuleLoader__.load({
 @keyframes pv-toast-in{from{opacity:0;transform:translateX(-50%) translateY(6px);}to{opacity:1;transform:translateX(-50%) translateY(0);}}
 @media (max-width:920px){
   .pv-body{grid-template-columns:160px minmax(215px,.82fr) minmax(0,1.2fr);}
+  .pv-sidebar{padding-left:9px;padding-right:9px;}
+  .pv-backup-btn{padding:0 3px;gap:0;}
+  .pv-backup-btn svg{display:none;}
   .pv-preview-scroll{padding:18px 18px 16px;}
   .pv-preview-footer{padding:12px 16px;}
   .pv-insert-hint{display:none;}
@@ -654,8 +868,12 @@ window.__ModuleLoader__.load({
   .pv-cat{flex:0 0 auto;height:30px;padding:0 10px;gap:6px;border-radius:999px;white-space:nowrap;}
   .pv-cat-name{flex:0 0 auto;overflow:visible;text-overflow:clip;}
   .pv-cat-remove{display:inline-flex;width:28px;height:28px;margin-left:-4px;flex:0 0 auto;}
-  .pv-sidebar-footer{margin-top:8px;padding-top:0;border-top:0;}
-  .pv-add-cat{width:auto;height:30px;padding:0 12px;border-radius:999px;margin:0 auto;}
+  .pv-sidebar-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;padding-top:0;border-top:0;}
+  .pv-add-cat{width:auto;height:30px;padding:0 12px;border-radius:999px;margin:0;}
+  .pv-backup{display:flex;align-items:center;gap:6px;margin-top:0;margin-left:auto;padding-top:0;border-top:0;}
+  .pv-backup-title{display:none;}
+  .pv-backup-actions{gap:6px;}
+  .pv-backup-btn{flex:0 0 auto;height:30px;padding:0 10px;border-radius:999px;}
   .pv-add-cat-form{flex-direction:row;align-items:center;gap:6px;}
   .pv-add-cat-input{flex:1 1 auto;height:30px;}
   .pv-add-cat-actions{flex:0 0 auto;flex-wrap:nowrap;}
@@ -684,6 +902,10 @@ window.__ModuleLoader__.load({
   .pv-ai-scroll{padding:16px 15px 14px;}
   .pv-ai-privacy{padding:9px 10px;font-size:11.5px;}
   .pv-ai-textarea{min-height:200px;}
+  .pv-import-scroll{padding:16px 15px 14px;}
+  .pv-import-textarea{min-height:130px;}
+  .pv-import-drop{min-height:96px;padding:13px;}
+  .pv-import-mode{padding:9px 10px;}
   .pv-toast{bottom:20px;font-size:12.5px;padding:9px 14px;}
 }
 @media (max-width:420px){
@@ -786,6 +1008,69 @@ window.__ModuleLoader__.load({
       if (code === 'ai-request-failed' || code === 'ai-request-failed-network') return t('aiErrNetwork')
       if (error instanceof TypeError && !code) return t('aiErrNetwork')
       return t('aiErrGeneric', { message: messageOf(error, t('aiFailedFallback')) })
+    }
+
+    async function backupApi(body, signal) {
+      const response = await fetch(TRANSFER_API, body === undefined ? {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal,
+      } : {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal,
+        body: JSON.stringify(body),
+      })
+      let payload
+      try {
+        payload = await response.json()
+      } catch {
+        const error = new Error(`HTTP ${response.status}`)
+        error.name = 'BackupRequestError'
+        error.code = 'invalid-response'
+        throw error
+      }
+      if (!response.ok || !payload || payload.ok !== true) {
+        const error = new Error(payload?.error?.message || `HTTP ${response.status}`)
+        error.name = 'BackupRequestError'
+        error.code = payload?.error?.code || 'backup-request-failed'
+        error.details = payload?.error?.details
+        error.library = payload?.library
+        error.status = response.status
+        throw error
+      }
+      return payload
+    }
+
+    function importErrorMessage(error, t) {
+      if (!error?.code) {
+        if (error instanceof TypeError) return t('importErrNetwork')
+        return t('importErrFailed', { message: messageOf(error, t('unknownError')) })
+      }
+      if (error.code === 'import-invalid-format') return t('importErrInvalidFormat')
+      if (error.code === 'import-invalid-version') return t('importErrInvalidVersion')
+      if (error.code === 'import-unsupported-version') {
+        return t('importErrUnsupportedVersion', {
+          found: error.details?.found ?? '?',
+          supported: error.details?.supported ?? 1,
+        })
+      }
+      if (error.code === 'import-invalid-content') {
+        return t('importErrInvalidContent', { detail: messageOf(error, t('unknownError')) })
+      }
+      if (error.code === 'payload-too-large') return t('importErrTooLarge')
+      if (error.code === 'conflict') return t('conflictNotice')
+      if (error.code === 'invalid-response' || error.code === 'backup-request-failed') return t('importErrNetwork')
+      return t('importErrFailed', { message: messageOf(error, t('unknownError')) })
+    }
+
+    function backupFileName(now = new Date()) {
+      const pad = value => String(value).padStart(2, '0')
+      return `prompt-vault-backup-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.json`
     }
 
     class PromptVaultBoundary extends React.Component {
@@ -949,6 +1234,13 @@ window.__ModuleLoader__.load({
       const [aiResult, setAiResult] = useState(null)
       const [aiStage, setAiStage] = useState(null)
       const [aiError, setAiError] = useState('')
+      const [exporting, setExporting] = useState(false)
+      const [importText, setImportText] = useState('')
+      const [importFileName, setImportFileName] = useState('')
+      const [importStage, setImportStage] = useState(null)
+      const [importError, setImportError] = useState('')
+      const [importCandidate, setImportCandidate] = useState(null)
+      const [importMode, setImportMode] = useState('merge')
 
       const dialogRef = useRef(null)
       const searchRef = useRef(null)
@@ -962,6 +1254,15 @@ window.__ModuleLoader__.load({
       const aiAbortRef = useRef(null)
       const aiBusyRef = useRef(false)
       const aiDraftIdRef = useRef(null)
+      const exportingRef = useRef(false)
+      const importAbortRef = useRef(null)
+      const importBusyRef = useRef(false)
+      const fileInputRef = useRef(null)
+      const importChooseRef = useRef(null)
+      const importPasteRef = useRef(null)
+      const importConfirmRef = useRef(null)
+      const importCancelRef = useRef(null)
+      const importPreviewRef = useRef(null)
 
       useEffect(() => {
         const controller = new AbortController()
@@ -996,7 +1297,10 @@ window.__ModuleLoader__.load({
         return () => { document.body.style.overflow = previous }
       }, [])
 
-      useEffect(() => () => { aiAbortRef.current?.abort() }, [])
+      useEffect(() => () => {
+        aiAbortRef.current?.abort()
+        importAbortRef.current?.abort()
+      }, [])
 
       useEffect(() => {
         if (loadState !== 'ready') return undefined
@@ -1010,7 +1314,7 @@ window.__ModuleLoader__.load({
         if (!notice || notice.kind !== 'success') return undefined
         const timer = setTimeout(() => {
           setNotice(current => (current === notice ? null : current))
-        }, 2800)
+        }, 5200)
         return () => clearTimeout(timer)
       }, [notice])
 
@@ -1054,6 +1358,25 @@ window.__ModuleLoader__.load({
         })
         return () => cancelAnimationFrame(frame)
       }, [mode, aiStage, aiError])
+
+      useEffect(() => {
+        if (mode !== 'import') return undefined
+        const frame = requestAnimationFrame(() => {
+          const root = dialogRef.current
+          if (!root) return
+          const activeElement = document.activeElement
+          const lost = !activeElement || activeElement === document.body
+            || activeElement === root || activeElement.disabled === true
+            || !root.contains(activeElement)
+          if (!lost) return
+          const target = importStage !== null
+            ? importCancelRef.current
+            : importCandidate ? importPreviewRef.current : importChooseRef.current
+          if (target && !target.disabled) target.focus({ preventScroll: true })
+          else root.focus({ preventScroll: true })
+        })
+        return () => cancelAnimationFrame(frame)
+      }, [mode, importStage, importCandidate])
 
       const templates = library ? library.templates : []
       const normalizedQuery = query.trim().toLocaleLowerCase()
@@ -1100,6 +1423,7 @@ window.__ModuleLoader__.load({
 
       const locked = mode !== 'preview' || saving
       const aiGenerating = aiStage !== null
+      const importBusy = importStage !== null
 
       function categoryNameOf(template) {
         if (!library) return ''
@@ -1333,6 +1657,246 @@ window.__ModuleLoader__.load({
           previous === ALL || previous === savedTemplate.categoryId
         ) ? previous : ALL)
         setSelectedId(savedTemplate.id)
+      }
+
+      function startImportBackup() {
+        if (locked || exportingRef.current || importBusyRef.current) return
+        setImportText('')
+        setImportFileName('')
+        setImportStage(null)
+        setImportError('')
+        setImportCandidate(null)
+        setImportMode('merge')
+        setDirty(false)
+        setMode('import')
+        setEditingId(null)
+        setFormError('')
+        setConfirmDelete(false)
+        setNotice(null)
+        setAddingCategory(false)
+        setCategoryDraft('')
+        requestAnimationFrame(() => {
+          if (importChooseRef.current) importChooseRef.current.focus({ preventScroll: true })
+        })
+      }
+
+      function cancelImportBackup() {
+        if (savingRef.current) return
+        importBusyRef.current = false
+        if (importAbortRef.current) {
+          importAbortRef.current.abort()
+          importAbortRef.current = null
+        }
+        setImportStage(null)
+        setImportText('')
+        setImportFileName('')
+        setImportError('')
+        setImportCandidate(null)
+        setImportMode('merge')
+        setDirty(false)
+        setNotice(null)
+        setMode('preview')
+      }
+
+      async function handleExportBackup() {
+        if (locked || exportingRef.current || importBusyRef.current) return
+        exportingRef.current = true
+        setExporting(true)
+        setNotice(null)
+        try {
+          const payload = await backupApi()
+          const documentToExport = payload.document
+          if (!documentToExport || typeof documentToExport !== 'object') throw new Error(t('unknownError'))
+          const blob = new Blob([`${JSON.stringify(documentToExport, null, 2)}\n`], {
+            type: 'application/json;charset=utf-8',
+          })
+          const url = URL.createObjectURL(blob)
+          const link = document.createElement('a')
+          link.href = url
+          link.download = backupFileName(new Date())
+          link.rel = 'noopener'
+          link.style.display = 'none'
+          document.body.appendChild(link)
+          try {
+            link.click()
+          } finally {
+            link.remove()
+            setTimeout(() => {
+              try { URL.revokeObjectURL(url) } catch { /* already revoked */ }
+            }, 2000)
+          }
+          setNotice({
+            kind: 'success',
+            text: t('exportedNotice', {
+              templates: documentToExport.templates.length,
+              categories: documentToExport.categories.length,
+            }),
+          })
+        } catch (error) {
+          setNotice({
+            kind: 'error',
+            text: t('exportFailed', { message: messageOf(error, t('unknownError')) }),
+          })
+        } finally {
+          exportingRef.current = false
+          setExporting(false)
+        }
+      }
+
+      async function validateImportText(text, sourceName, existingController) {
+        if (!existingController && (importBusyRef.current || savingRef.current)) return
+        const controller = existingController || new AbortController()
+        if (!existingController) {
+          importBusyRef.current = true
+          importAbortRef.current = controller
+          setImportStage('validating')
+        }
+        setImportCandidate(null)
+        setImportError('')
+        setNotice(null)
+        setImportMode('merge')
+        setImportFileName(sourceName || '')
+
+        const stopWithError = message => {
+          importBusyRef.current = false
+          importAbortRef.current = null
+          setImportStage(null)
+          setImportError(message)
+          requestAnimationFrame(() => {
+            if (importPasteRef.current) importPasteRef.current.focus({ preventScroll: true })
+          })
+        }
+        const trimmed = text.trim()
+        if (!trimmed) {
+          stopWithError(t('importErrEmpty'))
+          return
+        }
+        let documentToImport
+        try {
+          documentToImport = JSON.parse(trimmed)
+        } catch {
+          stopWithError(t('importErrJson'))
+          return
+        }
+        if (existingController) setImportStage('validating')
+        try {
+          const payload = await backupApi({ mode: 'validate', document: documentToImport }, controller.signal)
+          if (controller.signal.aborted) return
+          importBusyRef.current = false
+          importAbortRef.current = null
+          setImportStage(null)
+          setImportCandidate({ document: documentToImport, summary: payload.summary, source: sourceName || '' })
+          setImportMode('merge')
+          requestAnimationFrame(() => {
+            if (importPreviewRef.current) importPreviewRef.current.focus({ preventScroll: true })
+          })
+        } catch (error) {
+          if (controller.signal.aborted || error?.name === 'AbortError') return
+          stopWithError(importErrorMessage(error, t))
+        }
+      }
+
+      async function handleImportFile(event) {
+        const file = event?.target?.files?.[0]
+        if (event?.target) event.target.value = ''
+        if (!file || importBusyRef.current || savingRef.current) return
+        setImportCandidate(null)
+        setImportError('')
+        setNotice(null)
+        setImportMode('merge')
+        setImportFileName(file.name)
+        setImportText('')
+        if (file.size > MAX_BACKUP_BYTES) {
+          setImportError(t('importErrTooLarge'))
+          requestAnimationFrame(() => {
+            if (importPasteRef.current) importPasteRef.current.focus({ preventScroll: true })
+          })
+          return
+        }
+        importBusyRef.current = true
+        const controller = new AbortController()
+        importAbortRef.current = controller
+        setImportStage('reading')
+        try {
+          const text = await file.text()
+          if (controller.signal.aborted) return
+          setImportText(text)
+          await validateImportText(text, file.name, controller)
+        } catch (error) {
+          if (controller.signal.aborted || error?.name === 'AbortError') return
+          importBusyRef.current = false
+          importAbortRef.current = null
+          setImportStage(null)
+          setImportError(t('importErrRead', { message: messageOf(error, t('unknownError')) }))
+          requestAnimationFrame(() => {
+            if (importPasteRef.current) importPasteRef.current.focus({ preventScroll: true })
+          })
+        }
+      }
+
+      async function confirmImportBackup() {
+        if (importBusyRef.current || savingRef.current || !importCandidate || !library) return
+        importBusyRef.current = true
+        savingRef.current = true
+        setSaving(true)
+        setImportStage('saving')
+        setImportError('')
+        setNotice(null)
+        try {
+          const payload = await backupApi({
+            expectedRevision: library.revision,
+            previewRevision: importCandidate.summary.baseRevision,
+            mode: importMode,
+            document: importCandidate.document,
+          })
+          const report = payload.report
+          setLibrary(payload.library)
+          setNotice({
+            kind: 'success',
+            text: report.mode === 'replace'
+              ? t('importConfirmedReplaceNotice', {
+                templates: report.templatesAdded,
+                categories: report.categoriesAdded,
+              })
+              : t('importConfirmedMergeNotice', {
+                added: report.templatesAdded,
+                categories: report.categoriesAdded,
+                present: report.templatesAlreadyPresent,
+              }),
+          })
+          setMode('preview')
+          setEditingId(null)
+          setDirty(false)
+          setFormError('')
+          setImportStage(null)
+          setImportText('')
+          setImportFileName('')
+          setImportCandidate(null)
+          setImportError('')
+          setImportMode('merge')
+          setQuery('')
+          setActiveFilter(ALL)
+          setConfirmDelete(false)
+          setAddingCategory(false)
+          setCategoryDraft('')
+          if (report.firstAddedId) setSelectedId(report.firstAddedId)
+          else if (report.mode === 'replace') setSelectedId(null)
+        } catch (error) {
+          if ((error?.code === 'import-preview-stale' || error?.code === 'conflict') && error.library) {
+            setLibrary(error.library)
+            // The counts/titles were computed against an older snapshot. Drop
+            // that preview so the user must validate and confirm again.
+            setImportCandidate(null)
+            setImportError(t('importStaleNotice'))
+          } else {
+            setImportError(importErrorMessage(error, t))
+          }
+          setImportStage(null)
+        } finally {
+          importBusyRef.current = false
+          savingRef.current = false
+          setSaving(false)
+        }
       }
 
       function updateField(field, value) {
@@ -1596,6 +2160,18 @@ window.__ModuleLoader__.load({
 
       function requestClose() {
         if (savingRef.current) return
+        if (mode === 'import') {
+          if (importStage !== null || importCandidate) {
+            setNotice({
+              kind: 'info',
+              text: t(importStage !== null ? 'importBusyNotice' : 'importUnsavedNotice'),
+            })
+          } else {
+            setNotice(null)
+            setMode('preview')
+          }
+          return
+        }
         if (mode === 'ai' && (aiGenerating || dirty || aiResult)) {
           setNotice({ kind: 'info', text: t(aiGenerating ? 'aiBusyNotice' : 'aiUnsavedNotice') })
           return
@@ -1674,6 +2250,9 @@ window.__ModuleLoader__.load({
         if (!library) return null
         if (mode === 'ai') {
           return h('div', { className: 'pv-body pv-ai-body' }, renderAi())
+        }
+        if (mode === 'import') {
+          return h('div', { className: 'pv-body pv-import-body' }, renderImport())
         }
         return h('div', { className: 'pv-body' },
           renderSidebar(),
@@ -1785,7 +2364,29 @@ window.__ModuleLoader__.load({
         return h('aside', { className: cx('pv-sidebar', locked && 'pv-pane-locked') },
           h('div', { className: 'pv-sidebar-title' }, t('categories')),
           h('div', { className: 'pv-cat-list', role: 'group', 'aria-label': t('categories') }, items),
-          h('div', { className: 'pv-sidebar-footer' }, footer),
+          h('div', { className: 'pv-sidebar-footer' },
+            footer,
+            h('div', { className: 'pv-backup' },
+              h('div', { className: 'pv-backup-title' }, t('backupTitle')),
+              h('div', { className: 'pv-backup-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'pv-backup-btn',
+                  disabled: locked || exporting || saving,
+                  title: t('backupImportTitle'),
+                  onClick: startImportBackup,
+                }, h(IconUpload, { size: 14 }), h('span', null, t('backupImport'))),
+                h('button', {
+                  type: 'button',
+                  className: 'pv-backup-btn',
+                  disabled: locked || exporting || saving,
+                  title: t('backupExportTitle'),
+                  'aria-busy': exporting,
+                  onClick: () => { void handleExportBackup() },
+                }, h(IconDownload, { size: 14 }), h('span', null, exporting ? t('backupExporting') : t('backupExport'))),
+              ),
+            ),
+          ),
         )
       }
 
@@ -1980,6 +2581,308 @@ window.__ModuleLoader__.load({
                 disabled: saving,
                 onClick: handleInsert,
               }, h(IconInsert, { size: 17 }), h('span', null, t('insert'))),
+            ),
+          ),
+        )
+      }
+
+      function renderImport() {
+        const busy = importStage !== null
+        const candidate = importCandidate
+        const summary = candidate?.summary
+        const report = summary ? (importMode === 'replace' ? summary.replace : summary.merge) : null
+        const stageLabel = importStage === 'reading'
+          ? t('importReading')
+          : importStage === 'saving' ? t('importSaving') : t('importValidating')
+
+        const errorBanner = importError
+          ? h('div', { id: 'pv-import-error', className: 'pv-form-error', role: 'alert' },
+            h(IconAlert, { size: 15 }), h('span', null, importError))
+          : null
+
+        const titleList = (label, titles, key, tone) => titles.length > 0
+          ? h('section', { className: 'pv-import-group', key },
+            h('h4', { className: 'pv-import-group-title' }, label),
+            h('ul', { className: `pv-import-titles pv-import-tone-${tone}` },
+              titles.map((title, index) => h('li', { key: `${key}-${index}` }, title)),
+            ),
+          )
+          : null
+
+        const progress = busy
+          ? h('div', { className: 'pv-ai-progress', role: 'status', 'aria-live': 'polite' },
+            h('div', { className: 'pv-spinner', 'aria-hidden': true }),
+            h('div', null,
+              h('strong', null, stageLabel),
+            ),
+          )
+          : null
+
+        let content
+        if (!candidate) {
+          content = [
+            h('div', { className: 'pv-ai-privacy', key: 'hint', id: 'pv-import-hint' },
+              h(IconInfo, { size: 15 }),
+              h('span', null, t('importFileHint')),
+            ),
+            errorBanner,
+            h('div', { className: 'pv-import-pick', key: 'pick' },
+              h('button', {
+                ref: importChooseRef,
+                type: 'button',
+                className: 'pv-import-drop',
+                disabled: busy || saving,
+                onClick: () => { if (fileInputRef.current) fileInputRef.current.click() },
+              },
+              busy ? h('span', { className: 'pv-spinner pv-import-drop-spinner', 'aria-hidden': true }) : h(IconUpload, { size: 22 }),
+              h('span', { className: 'pv-import-drop-label' }, busy ? stageLabel : t('importChooseFile')),
+              ),
+              importFileName ? h('div', { className: 'pv-import-file', title: importFileName },
+                h('span', null, t('importFileSource', { name: importFileName })),
+              ) : null,
+              progress,
+              h('div', { className: 'pv-import-divider', role: 'separator' },
+                h('span', null, t('importOrPaste')),
+              ),
+              h('textarea', {
+                ref: importPasteRef,
+                id: 'pv-import-paste',
+                className: 'pv-textarea pv-import-textarea',
+                value: importText,
+                rows: 8,
+                readOnly: busy,
+                spellCheck: false,
+                placeholder: t('importPastePlaceholder'),
+                'aria-label': t('importOrPaste'),
+                'aria-busy': busy,
+                'aria-describedby': importError ? 'pv-import-error' : 'pv-import-hint',
+                onChange: event => {
+                  setImportText(event.target.value)
+                  setImportCandidate(null)
+                  setImportError('')
+                  setDirty(true)
+                  setNotice(current => (current && current.kind === 'info' ? null : current))
+                },
+                onKeyDown: event => {
+                  if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
+                  event.preventDefault()
+                  if (!busy) void validateImportText(importText, '')
+                },
+              }),
+            ),
+          ]
+        } else {
+          const exportedLabel = Number.isNaN(Date.parse(summary.exportedAt))
+            ? summary.exportedAt
+            : new Date(summary.exportedAt).toLocaleString()
+          const merge = summary.merge
+          const replace = summary.replace
+          const reviewedReport = report || merge
+          content = [
+            h('div', {
+              ref: importPreviewRef,
+              tabIndex: -1,
+              className: 'pv-import-verified',
+              key: 'verified',
+              role: 'status',
+            },
+              h('span', { className: 'pv-import-verified-icon', 'aria-hidden': true }, h(IconCheck, { size: 17 })),
+              h('div', null,
+                h('strong', null, t('importPreviewTitle')),
+                h('p', null, t('importPreviewSubtitle')),
+              ),
+            ),
+            candidate.source ? h('div', { className: 'pv-import-file', key: 'source', title: candidate.source },
+              h('span', null, t('importFileSource', { name: candidate.source })),
+            ) : null,
+            h('div', { className: 'pv-import-source', key: 'source-summary' },
+              h('span', null, t('importExportedAt', { date: exportedLabel })),
+              h('span', null, `v${summary.formatVersion} · ${summary.format}`),
+              h('p', null, t('importSourceSummary', {
+                templates: summary.source.templates,
+                custom: summary.source.customTemplates,
+                categories: summary.source.categories,
+                favorites: summary.source.favoriteTemplates,
+              })),
+            ),
+            errorBanner,
+            h('fieldset', { className: 'pv-import-modes', key: 'modes' },
+              h('legend', { className: 'pv-field-label' }, t('importModeTitle')),
+              h('label', { className: cx('pv-import-mode', importMode === 'merge' && 'pv-import-mode-active') },
+                h('input', {
+                  type: 'radio',
+                  name: 'pv-import-mode',
+                  value: 'merge',
+                  checked: importMode === 'merge',
+                  disabled: busy || saving,
+                  onChange: () => {
+                    setImportMode('merge')
+                    setImportError('')
+                    setNotice(null)
+                  },
+                }),
+                h('span', { className: 'pv-import-mode-text' },
+                  h('strong', null, t('importModeMerge')),
+                  h('span', null, t('importModeMergeHint')),
+                ),
+              ),
+              h('label', { className: cx('pv-import-mode', 'pv-import-mode-danger', importMode === 'replace' && 'pv-import-mode-active') },
+                h('input', {
+                  type: 'radio',
+                  name: 'pv-import-mode',
+                  value: 'replace',
+                  checked: importMode === 'replace',
+                  disabled: busy || saving,
+                  onChange: () => {
+                    setImportMode('replace')
+                    setImportError('')
+                    setNotice(null)
+                  },
+                }),
+                h('span', { className: 'pv-import-mode-text' },
+                  h('strong', null, t('importModeReplace')),
+                  h('span', null, t('importModeReplaceHint')),
+                ),
+              ),
+            ),
+            h('div', {
+              key: `report-${importMode}`,
+              className: cx('pv-import-report', importMode === 'replace' && 'pv-import-report-danger'),
+              role: 'region',
+              'aria-label': t('importPreviewTitle'),
+            },
+            h('div', {
+              className: 'pv-import-counts',
+              role: 'status',
+              'aria-live': 'polite',
+              'aria-atomic': 'true',
+            },
+              importMode === 'replace'
+                ? h('strong', null, t('importReplaceSummary', {
+                  incoming: replace.templatesAdded,
+                  categories: replace.categoriesAdded,
+                  current: summary.current.templates,
+                }))
+                : h('strong', null, t('importMergeSummary', {
+                  added: reviewedReport.templatesAdded,
+                  present: reviewedReport.templatesAlreadyPresent,
+                })),
+              importMode === 'merge'
+                ? h('span', { className: 'pv-import-subcount' }, t('importMergeCategories', {
+                  added: reviewedReport.categoriesAdded,
+                  present: reviewedReport.categoriesAlreadyPresent,
+                }))
+                : null,
+              importMode === 'merge' && reviewedReport.templatesLimitSkipped > 0
+                ? h('span', { className: 'pv-import-danger-text' }, t('importMergeLimit', {
+                  count: reviewedReport.templatesLimitSkipped,
+                  max: MAX_TEMPLATES,
+                }))
+                : null,
+              importMode === 'merge' && reviewedReport.addedCategoryNames.length > 0
+                ? h('span', { className: 'pv-import-new-cats' }, t('importNewCategories', {
+                  names: reviewedReport.addedCategoryNames.join('、'),
+                }))
+                : null,
+            ),
+            importMode === 'merge' && (reviewedReport.categoryRemaps?.length || 0) > 0
+              ? h('div', { className: 'pv-import-remaps' },
+                h('strong', { className: 'pv-import-remaps-title' }, t('importRemapTitle')),
+                h('ul', { className: 'pv-import-remaps-list' },
+                  reviewedReport.categoryRemaps.map((remap, index) => h('li', { key: `${remap.sourceId}-${index}` },
+                    h('span', null, t(
+                      remap.reason === 'capacity'
+                        ? 'importRemapCapacity'
+                        : remap.reason === 'conflict' ? 'importRemapConflict' : 'importRemapMatched',
+                      { name: remap.name, target: remap.targetName },
+                    )),
+                    remap.templates.length > 0
+                      ? h('span', { className: 'pv-import-remap-titles' }, t('importRemapAffected', {
+                        titles: remap.templates.join('、'),
+                      }))
+                      : null,
+                  )),
+                ),
+              )
+              : null,
+            importMode === 'replace'
+              ? h('div', { className: 'pv-import-warning' }, h(IconAlert, { size: 15 }), h('span', null, t('importReplaceWarning')))
+              : null,
+            titleList(
+              importMode === 'replace'
+                ? t('importReplaceTemplates', { count: replace.templatesAdded })
+                : t('importNewTemplates', { count: merge.templatesAdded }),
+              reviewedReport.addedTemplateTitles,
+              'added',
+              importMode === 'replace' ? 'replace' : 'add',
+            ),
+            importMode === 'merge'
+              ? titleList(
+                t('importPresentTemplates', { count: merge.templatesAlreadyPresent }),
+                merge.presentTemplateTitles,
+                'present',
+                'present',
+              )
+              : null,
+            importMode === 'merge'
+              ? titleList(
+                t('importLimitTemplates', { count: merge.templatesLimitSkipped }),
+                merge.limitSkippedTemplateTitles,
+                'limit',
+                'skip',
+              )
+              : null,
+            progress,
+            ),
+          ]
+        }
+
+        return h('div', { className: 'pv-import' },
+          h('input', {
+            ref: fileInputRef,
+            type: 'file',
+            accept: '.json,application/json',
+            className: 'pv-file-input',
+            tabIndex: -1,
+            'aria-hidden': 'true',
+            disabled: busy || saving,
+            onChange: event => { void handleImportFile(event) },
+          }),
+          h('div', { className: 'pv-import-scroll' },
+            h('div', { className: 'pv-import-head' },
+              h('div', { className: 'pv-ai-title-row' },
+                h('span', { className: 'pv-ai-icon', 'aria-hidden': true }, h(IconUpload, { size: 17 })),
+                h('h3', { className: 'pv-editor-title' }, t('importTitle')),
+              ),
+              h('p', { className: 'pv-editor-sub' }, t('importSubtitle')),
+            ),
+            content,
+          ),
+          h('div', { className: 'pv-editor-footer pv-import-footer' },
+            h('button', {
+              ref: importCancelRef,
+              type: 'button',
+              className: 'pv-btn pv-btn-secondary',
+              disabled: importStage === 'saving' || saving,
+              onClick: cancelImportBackup,
+            }, t('importCancel')),
+            candidate ? h('button', {
+              ref: importConfirmRef,
+              type: 'button',
+              className: cx('pv-btn', importMode === 'replace' ? 'pv-btn-danger-solid' : 'pv-btn-primary', 'pv-import-confirm'),
+              disabled: busy || saving,
+              onClick: () => { void confirmImportBackup() },
+            },
+            busy ? h('span', { className: 'pv-spinner', 'aria-hidden': true }) : importMode === 'replace' ? h(IconAlert, { size: 16 }) : h(IconCheck, { size: 16 }),
+            h('span', null, busy ? t('importSaving') : importMode === 'replace' ? t('importConfirmReplace') : t('importConfirmMerge')),
+            ) : h('button', {
+              type: 'button',
+              className: 'pv-btn pv-btn-primary pv-import-confirm',
+              disabled: busy || saving || !importText.trim(),
+              onClick: () => { void validateImportText(importText, '') },
+            },
+            busy ? h('span', { className: 'pv-spinner', 'aria-hidden': true }) : h(IconCheck, { size: 16 }),
+            h('span', null, busy ? stageLabel : t('importValidate')),
             ),
           ),
         )

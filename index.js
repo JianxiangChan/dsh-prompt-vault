@@ -35,6 +35,13 @@ export const LIBRARY_ROUTE = '/prompt-vault/api/library'
 /** Authenticated route that turns pasted raw text into a structured template. */
 export const AI_ROUTE = '/prompt-vault/api/ai/organize'
 
+/** Authenticated JSON backup route: GET exports, POST validates or imports. */
+export const TRANSFER_ROUTE = '/prompt-vault/api/transfer'
+
+/** Magic marker and schema version for portable Prompt Vault backups. */
+export const BACKUP_FORMAT = 'dsh-prompt-vault-backup'
+export const BACKUP_FORMAT_VERSION = 1
+
 /** Raw pasted text is bounded before it is sent to a model. */
 export const MAX_ORGANIZE_INPUT = 6000
 const AI_MAX_TAGS = 8
@@ -43,7 +50,7 @@ const AI_TIMEOUT_MS = 90_000
 const AI_BODY_BYTES = 64 * 1024
 
 /** Request bodies are small JSON documents; reject oversized payloads early. */
-const MAX_BODY_BYTES = 4 * 1024 * 1024
+const MAX_BODY_BYTES = 32 * 1024 * 1024
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/
 
 export class LibraryValidationError extends Error {
@@ -69,6 +76,26 @@ export class OrganizeError extends Error {
     this.name = 'OrganizeError'
     this.code = code
     this.status = status
+  }
+}
+
+export class ImportValidationError extends Error {
+  constructor(code, message, status = 422, details) {
+    super(message)
+    this.name = 'ImportValidationError'
+    this.code = code
+    this.status = status
+    this.details = details
+  }
+}
+
+export class ImportPreviewStaleError extends Error {
+  constructor(current) {
+    super('The prompt library changed after this import preview was generated.')
+    this.name = 'ImportPreviewStaleError'
+    this.code = 'import-preview-stale'
+    this.status = 409
+    this.current = current
   }
 }
 
@@ -138,6 +165,9 @@ export function normalizeLibrary(input) {
     const fallback = createDefaultLibrary().categories.find(category => category.id === GENERAL_CATEGORY_ID)
     categoryIds.add(fallback.id)
     categories.push({ ...fallback })
+    if (categories.length > MAX_CATEGORIES) {
+      invalid(`at most ${MAX_CATEGORIES} categories are allowed including the required "${GENERAL_CATEGORY_ID}" fallback`)
+    }
   }
 
   const templates = []
@@ -198,6 +228,246 @@ export function normalizeLibrary(input) {
   }
 
   return { version: LIBRARY_VERSION, revision: 0, categories, templates }
+}
+
+/**
+ * Build the portable JSON document. Runtime revision numbers stay local; the
+ * envelope carries a magic format marker and an explicit schema version.
+ */
+export function createBackupDocument(library, now = new Date()) {
+  return {
+    format: BACKUP_FORMAT,
+    formatVersion: BACKUP_FORMAT_VERSION,
+    exportedAt: now.toISOString(),
+    categories: clone(library.categories),
+    templates: clone(library.templates),
+  }
+}
+
+/**
+ * Validate an untrusted backup before anything is written. Format, version and
+ * content are checked in that order so users get an actionable error.
+ */
+export function validateBackupDocument(input) {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new ImportValidationError('import-invalid-format', 'The backup must be a JSON object.')
+  }
+  if (input.format !== BACKUP_FORMAT) {
+    throw new ImportValidationError(
+      'import-invalid-format',
+      `Unsupported backup format. Expected "${BACKUP_FORMAT}".`,
+    )
+  }
+  const version = input.formatVersion
+  if (!Number.isInteger(version) || version < 1) {
+    throw new ImportValidationError('import-invalid-version', 'The backup formatVersion must be a positive integer.')
+  }
+  if (version !== BACKUP_FORMAT_VERSION) {
+    throw new ImportValidationError(
+      'import-unsupported-version',
+      `Backup formatVersion ${version} is not supported. This plugin supports formatVersion ${BACKUP_FORMAT_VERSION}.`,
+      422,
+      { found: version, supported: BACKUP_FORMAT_VERSION },
+    )
+  }
+  if (
+    typeof input.exportedAt !== 'string'
+    || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(input.exportedAt)
+    || Number.isNaN(Date.parse(input.exportedAt))
+    || new Date(input.exportedAt).toISOString() !== input.exportedAt
+  ) {
+    throw new ImportValidationError('import-invalid-format', 'The backup exportedAt timestamp is missing or invalid.')
+  }
+  if (Array.isArray(input.categories) && Array.isArray(input.templates)) {
+    const declaredCategories = new Set(input.categories
+      .filter(category => typeof category === 'object' && category !== null && typeof category.id === 'string')
+      .map(category => category.id))
+    for (const template of input.templates) {
+      if (typeof template !== 'object' || template === null || typeof template.categoryId !== 'string') continue
+      if (template.categoryId !== GENERAL_CATEGORY_ID && !declaredCategories.has(template.categoryId)) {
+        throw new ImportValidationError(
+          'import-invalid-content',
+          `template "${typeof template.title === 'string' ? template.title : template.id}" references unknown categoryId "${template.categoryId}"`,
+        )
+      }
+    }
+  }
+  let library
+  try {
+    library = normalizeLibrary({ categories: input.categories, templates: input.templates })
+  } catch (error) {
+    if (error instanceof LibraryValidationError) {
+      throw new ImportValidationError('import-invalid-content', error.message)
+    }
+    throw error
+  }
+  return {
+    library,
+    metadata: { format: BACKUP_FORMAT, formatVersion: version, exportedAt: input.exportedAt },
+  }
+}
+
+/**
+ * Merge without overwriting: existing categories/templates always win. Missing
+ * entries are added when capacity allows; skipped titles are reported so the
+ * Client can show a complete preview before the user confirms.
+ */
+export function mergeImportedLibrary(current, imported) {
+  const base = normalizeLibrary(current)
+  const incoming = normalizeLibrary(imported)
+  const categories = clone(base.categories)
+  const templates = clone(base.templates)
+  const categoriesById = new Map(categories.map(category => [category.id, category]))
+  const categoriesByName = new Map(categories.map(category => [category.name.toLocaleLowerCase(), category]))
+  const categoryMap = new Map()
+  const categoryRemapReasons = new Map()
+  const addedCategoryNames = []
+  let categoriesAlreadyPresent = 0
+  let categoriesConflictSkipped = 0
+
+  for (const category of incoming.categories) {
+    const sameId = categoriesById.get(category.id)
+    const foldedName = category.name.toLocaleLowerCase()
+    if (sameId) {
+      if (sameId.name.toLocaleLowerCase() === foldedName) {
+        categoryMap.set(category.id, sameId.id)
+        categoriesAlreadyPresent += 1
+      } else {
+        const sameName = categoriesByName.get(foldedName)
+        const targetId = sameName?.id || GENERAL_CATEGORY_ID
+        categoryMap.set(category.id, targetId)
+        categoryRemapReasons.set(category.id, { reason: 'conflict', name: category.name, targetId })
+        categoriesConflictSkipped += 1
+      }
+      continue
+    }
+    const sameName = categoriesByName.get(foldedName)
+    if (sameName) {
+      categoryMap.set(category.id, sameName.id)
+      categoryRemapReasons.set(category.id, { reason: 'matched-name', name: category.name, targetId: sameName.id })
+      categoriesAlreadyPresent += 1
+      continue
+    }
+    if (categories.length >= MAX_CATEGORIES) {
+      categoryMap.set(category.id, GENERAL_CATEGORY_ID)
+      categoryRemapReasons.set(category.id, { reason: 'capacity', name: category.name, targetId: GENERAL_CATEGORY_ID })
+      categoriesConflictSkipped += 1
+      continue
+    }
+    const added = { ...clone(category), builtin: category.builtin === true }
+    categories.push(added)
+    categoriesById.set(added.id, added)
+    categoriesByName.set(added.name.toLocaleLowerCase(), added)
+    categoryMap.set(category.id, added.id)
+    addedCategoryNames.push(added.name)
+  }
+
+  const templateIds = new Set(templates.map(template => template.id))
+  const addedTemplateTitles = []
+  const presentTemplateTitles = []
+  const limitSkippedTemplateTitles = []
+  const remappedTitlesByCategory = new Map()
+  let firstAddedId = null
+  for (const template of incoming.templates) {
+    if (templateIds.has(template.id)) {
+      presentTemplateTitles.push(template.title)
+      continue
+    }
+    if (templates.length >= MAX_TEMPLATES) {
+      limitSkippedTemplateTitles.push(template.title)
+      continue
+    }
+    const sourceCategoryId = template.categoryId
+    const added = {
+      ...clone(template),
+      categoryId: categoryMap.get(sourceCategoryId) || GENERAL_CATEGORY_ID,
+    }
+    templates.push(added)
+    templateIds.add(template.id)
+    addedTemplateTitles.push(added.title)
+    if (categoryRemapReasons.has(sourceCategoryId)) {
+      const affected = remappedTitlesByCategory.get(sourceCategoryId) || []
+      affected.push(added.title)
+      remappedTitlesByCategory.set(sourceCategoryId, affected)
+    }
+    if (firstAddedId === null) firstAddedId = added.id
+  }
+
+  const categoryRemaps = Array.from(categoryRemapReasons.entries()).map(([sourceId, remap]) => {
+    const target = categoriesById.get(remap.targetId) || categoriesById.get(GENERAL_CATEGORY_ID)
+    return {
+      sourceId,
+      name: remap.name,
+      targetId: target.id,
+      targetName: target.name,
+      reason: remap.reason,
+      templates: remappedTitlesByCategory.get(sourceId) || [],
+    }
+  })
+
+  return {
+    library: { version: LIBRARY_VERSION, revision: base.revision, categories, templates },
+    report: {
+      mode: 'merge',
+      templatesAdded: addedTemplateTitles.length,
+      templatesAlreadyPresent: presentTemplateTitles.length,
+      templatesLimitSkipped: limitSkippedTemplateTitles.length,
+      categoriesAdded: addedCategoryNames.length,
+      categoriesAlreadyPresent,
+      categoriesConflictSkipped,
+      addedTemplateTitles,
+      presentTemplateTitles,
+      limitSkippedTemplateTitles,
+      addedCategoryNames,
+      categoryRemaps,
+      firstAddedId,
+      totalTemplates: templates.length,
+      totalCategories: categories.length,
+    },
+  }
+}
+
+/** Apply a validated backup to the current library and return a rich preview. */
+export function applyImportedLibrary(current, imported, mode) {
+  if (mode === 'merge') return mergeImportedLibrary(current, imported)
+  if (mode !== 'replace') {
+    throw new ImportValidationError('import-invalid-mode', 'Import mode must be merge or replace.', 400)
+  }
+  const incoming = normalizeLibrary(imported)
+  const templates = clone(incoming.templates)
+  const categories = clone(incoming.categories)
+  return {
+    library: { version: LIBRARY_VERSION, revision: 0, categories, templates },
+    report: {
+      mode: 'replace',
+      templatesAdded: templates.length,
+      templatesAlreadyPresent: 0,
+      templatesLimitSkipped: 0,
+      categoriesAdded: categories.length,
+      categoriesAlreadyPresent: 0,
+      categoriesConflictSkipped: 0,
+      addedTemplateTitles: templates.map(template => template.title),
+      presentTemplateTitles: [],
+      limitSkippedTemplateTitles: [],
+      addedCategoryNames: categories.map(category => category.name),
+      categoryRemaps: [],
+      firstAddedId: templates[0]?.id || null,
+      totalTemplates: templates.length,
+      totalCategories: categories.length,
+    },
+  }
+}
+
+/**
+ * A preview is only a valid instruction for the exact library revision it was
+ * computed against. A confirm request must bind to that snapshot; otherwise a
+ * second tab could change the state between preview and confirmation.
+ */
+export function prepareImportCommit(current, imported, mode, previewRevision) {
+  if (!Number.isSafeInteger(previewRevision) || previewRevision !== current.revision) {
+    throw new ImportPreviewStaleError(current)
+  }
+  return applyImportedLibrary(current, imported, mode)
 }
 
 /** Resolve the plugin-owned data file. DSH_HOME wins over ~/.dsh. */
@@ -470,8 +740,8 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload))
 }
 
-function sendError(res, status, code, message) {
-  sendJson(res, status, { ok: false, error: { code, message } })
+function sendError(res, status, code, message, details) {
+  sendJson(res, status, { ok: false, error: { code, message, ...(details === undefined ? {} : { details }) } })
 }
 
 async function readBoundedBody(req, maxBytes = MAX_BODY_BYTES) {
@@ -699,4 +969,127 @@ export function apply(ctx) {
       }
     },
   }), `prompt-vault: ${AI_ROUTE}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    auth: 'required',
+    path: TRANSFER_ROUTE,
+    handler: async (req, res, peer) => {
+      if (peer?.principal.kind !== 'owner') {
+        sendError(res, 403, 'forbidden', 'Owner access is required.')
+        return
+      }
+      if (req.method === 'GET') {
+        try {
+          const library = await store.read()
+          sendJson(res, 200, { ok: true, document: createBackupDocument(library) })
+        } catch (error) {
+          ctx.logger?.warn?.(`[prompt-vault] unable to export library: ${String(error)}`)
+          sendError(res, 500, 'export-failed', 'The prompt library could not be exported.')
+        }
+        return
+      }
+      if (req.method !== 'POST') {
+        res.statusCode = 405
+        res.setHeader('allow', 'GET, POST')
+        res.end()
+        return
+      }
+      const essence = String(req.headers['content-type']).split(';', 1)[0]?.trim().toLowerCase()
+      if (essence !== 'application/json') {
+        sendError(res, 415, 'unsupported-media-type', 'Content-Type must be application/json.')
+        return
+      }
+      let text
+      try {
+        text = await readBoundedBody(req)
+      } catch {
+        sendError(res, 400, 'bad-request', 'The request body could not be read.')
+        return
+      }
+      if (text === null) {
+        sendError(res, 413, 'payload-too-large', 'The backup exceeds the request size limit.')
+        return
+      }
+      let body
+      try {
+        body = JSON.parse(text)
+      } catch {
+        sendError(res, 400, 'bad-json', 'The request body is not valid JSON.')
+        return
+      }
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+        sendError(res, 400, 'bad-request', 'The request body must be a JSON object.')
+        return
+      }
+
+      try {
+        const { library: imported, metadata } = validateBackupDocument(body.document)
+        const current = await store.read()
+        if (body.mode === 'validate') {
+          const merge = applyImportedLibrary(current, imported, 'merge').report
+          const replace = applyImportedLibrary(current, imported, 'replace').report
+          sendJson(res, 200, {
+            ok: true,
+            summary: {
+              ...metadata,
+              baseRevision: current.revision,
+              source: {
+                templates: imported.templates.length,
+                categories: imported.categories.length,
+                customTemplates: imported.templates.filter(template => !template.builtin).length,
+                customCategories: imported.categories.filter(category => !category.builtin).length,
+                favoriteTemplates: imported.templates.filter(template => template.favorite).length,
+              },
+              current: {
+                templates: current.templates.length,
+                categories: current.categories.length,
+              },
+              merge,
+              replace,
+            },
+          })
+          return
+        }
+        if (body.mode !== 'merge' && body.mode !== 'replace') {
+          throw new ImportValidationError('import-invalid-mode', 'Import mode must be merge or replace.', 400)
+        }
+        const { library: draft, report } = prepareImportCommit(current, imported, body.mode, body.previewRevision)
+        let saved
+        try {
+          saved = await store.save(body.expectedRevision, draft)
+        } catch (error) {
+          if (error instanceof LibraryConflictError) {
+            sendJson(res, 409, {
+              ok: false,
+              error: { code: 'conflict', message: error.message },
+              library: error.current,
+            })
+            return
+          }
+          throw error
+        }
+        sendJson(res, 200, { ok: true, library: saved, report })
+      } catch (error) {
+        if (error instanceof ImportPreviewStaleError) {
+          sendJson(res, 409, {
+            ok: false,
+            error: { code: error.code, message: error.message },
+            library: error.current,
+          })
+          return
+        }
+        if (error instanceof ImportValidationError) {
+          sendError(res, error.status, error.code, error.message, error.details)
+          return
+        }
+        if (error instanceof LibraryValidationError) {
+          sendError(res, 400, 'invalid-request', error.message)
+          return
+        }
+        ctx.logger?.warn?.(`[prompt-vault] unable to import library: ${String(error)}`)
+        sendError(res, 500, 'import-failed', 'The prompt library could not be imported.')
+      }
+    },
+  }), `prompt-vault: ${TRANSFER_ROUTE}`)
 }
