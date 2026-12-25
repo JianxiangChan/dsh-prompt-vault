@@ -1,6 +1,6 @@
 # 提示词模板库 · Prompt Vault
 
-一个为 DeepSeek Harness Web 输入框打造的本地提示词模板插件。它不依赖任何第三方插件，直接使用当前 DSH `0.3.0-rc.2` 的输入框标准动作接口 `inputActions.captureInsertion()` / `inputActions.insertText()`，把模板作为**可继续编辑、未发送的草稿文本**插入当前输入框。
+一个为 DeepSeek Harness Web 输入框打造的本地提示词模板插件。它不依赖任何第三方插件，直接使用 DSH 的输入框标准动作接口 `inputActions.captureInsertion()` / `inputActions.insertText()`，把模板作为**可继续编辑、未发送的草稿文本**插入当前输入框。兼容范围为 `>=0.3.0-rc.2 <0.4.0-0`；v1.2.1 的输入框结构与自动化回归已在本机安装的 `0.3.0-rc.5` 上核对和验证。
 
 ![Prompt Vault icon](assets/icon-512.png)
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-prompt-vault-plugin",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "type": "module",
   "description": "A local prompt template library for the DeepSeek Harness composer with categories, search, preview, caret insertion, optional AI polish-and-file, and validated versioned JSON backup import/export.",
   "license": "MIT",
