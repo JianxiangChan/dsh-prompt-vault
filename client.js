@@ -211,6 +211,7 @@ window.__ModuleLoader__.load({
       importConfirmReplace: '确认替换导入',
       importConfirmedMergeNotice: '合并完成：新增 {added} 条模板、{categories} 个分类；已存在并保留 {present} 条模板。',
       importConfirmedReplaceNotice: '替换完成：已从备份恢复 {templates} 条模板、{categories} 个分类。',
+      importReplayedNotice: '这次导入的结果已经在模板库中，本次没有重复写入或新增内容。',
       importBusyNotice: '正在校验或导入备份。请等待完成，或在校验阶段点击「取消」返回预览。',
       importUnsavedNotice: '导入尚未确认，模板库没有被修改。请选择方式并确认，或点击「取消」返回预览。',
       storageNote: '模板保存在本机，不会上传。',
@@ -390,6 +391,7 @@ window.__ModuleLoader__.load({
       importConfirmReplace: 'Confirm replace import',
       importConfirmedMergeNotice: 'Merge complete: added {added} templates and {categories} categories; kept {present} existing templates.',
       importConfirmedReplaceNotice: 'Replace complete: restored {templates} templates and {categories} categories from the backup.',
+      importReplayedNotice: 'This import was already present in the library, so nothing was written or added again.',
       importBusyNotice: 'The backup is being validated or imported. Wait for it to finish, or choose Cancel during validation to return to the preview.',
       importUnsavedNotice: 'The import has not been confirmed and the library is unchanged. Choose a mode and confirm, or choose Cancel to return to the preview.',
       storageNote: 'Stored locally on this device. Nothing is uploaded.',
@@ -449,6 +451,211 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Stable-id intent planners. A logical create/copy/category-add keeps one
+     * pending id until it is confirmed or explicitly discarded, so a retry
+     * after a lost response replays the same payload instead of appending a
+     * duplicate. Each planner is pure; the component owns the pending refs.
+     */
+    function planCreateTemplateIntent({ pendingId, library, fields, generateId = makeId }) {
+      const templates = Array.isArray(library?.templates) ? library.templates : []
+      const pending = typeof pendingId === 'string' && pendingId !== ''
+      const existing = pending ? templates.find(template => template.id === pendingId) : undefined
+      if (existing) {
+        if (sameTemplateFields(existing, fields)) {
+          // The previous (apparently lost) attempt is already on disk.
+          return { id: existing.id, alreadySaved: true, savedTemplate: existing, rotated: false }
+        }
+        // The pending id already belongs to a different version. Keep both
+        // versions under distinct ids; never append a duplicate id.
+        return { id: generateId('tpl'), alreadySaved: false, savedTemplate: null, rotated: true }
+      }
+      return {
+        id: pending ? pendingId : generateId('tpl'),
+        alreadySaved: false,
+        savedTemplate: null,
+        rotated: false,
+      }
+    }
+
+    function duplicateTemplateTitle(sourceTitle, suffix) {
+      const titleChars = Array.from(String(sourceTitle))
+      const suffixText = String(suffix ?? '')
+      return titleChars.length + charLength(suffixText) > MAX_TITLE
+        ? titleChars.slice(0, Math.max(1, MAX_TITLE - charLength(suffixText))).join('') + suffixText
+        : String(sourceTitle) + suffixText
+    }
+
+    function duplicateSourceSignature(source) {
+      return JSON.stringify({
+        id: source.id,
+        title: source.title,
+        description: source.description,
+        categoryId: source.categoryId,
+        tags: Array.isArray(source.tags) ? source.tags : [],
+        content: source.content,
+      })
+    }
+
+    function snapshotCopyTemplate(copy) {
+      return { ...copy, tags: Array.isArray(copy.tags) ? copy.tags.slice() : [] }
+    }
+
+    function planDuplicateTemplateIntent({ pending, source, library, suffix, generateId = makeId }) {
+      const sourceId = source.id
+      const sourceSignature = duplicateSourceSignature(source)
+      const templates = Array.isArray(library?.templates) ? library.templates : []
+      const sameSource = pending
+        && pending.sourceId === sourceId
+        && pending.sourceSignature === sourceSignature
+        && pending.copy
+        && typeof pending.copy === 'object'
+        && pending.copy.id === pending.id
+      if (sameSource) {
+        const existing = templates.find(template => template.id === pending.id)
+        const copy = snapshotCopyTemplate(pending.copy)
+        if (!existing) {
+          // First attempt did not reach the library: retry the exact same copy.
+          return {
+            status: 'retry',
+            id: pending.id,
+            copy,
+            savedTemplate: null,
+            pending: { id: pending.id, sourceId, sourceSignature, copy: snapshotCopyTemplate(copy) },
+          }
+        }
+        if (sameTemplateFields(existing, pending.copy)) {
+          // The previous attempt is already on disk; do not add a second copy.
+          return {
+            status: 'already-saved',
+            id: pending.id,
+            copy,
+            savedTemplate: existing,
+            pending: { id: pending.id, sourceId, sourceSignature, copy: snapshotCopyTemplate(copy) },
+          }
+        }
+        // Same id but different content: fall through to a fresh intent/id.
+      }
+      const id = generateId('tpl')
+      const copy = {
+        ...source,
+        id,
+        title: duplicateTemplateTitle(source.title, suffix),
+        builtin: false,
+        favorite: false,
+        tags: Array.isArray(source.tags) ? source.tags.slice() : [],
+      }
+      return {
+        status: 'new',
+        id,
+        copy,
+        savedTemplate: null,
+        pending: { id, sourceId, sourceSignature, copy: snapshotCopyTemplate(copy) },
+      }
+    }
+
+    function planCategoryIntent({ pending, library, name, generateId = makeId }) {
+      const categories = Array.isArray(library?.categories) ? library.categories : []
+      const folded = name.toLocaleLowerCase()
+      const sameName = categories.find(category => category.name.toLocaleLowerCase() === folded)
+      if (pending && pending.name === name) {
+        const sameId = categories.find(category => category.id === pending.id)
+        if (sameId && sameId.name === name) {
+          return { status: 'already-saved', id: sameId.id, category: sameId, pending: { id: sameId.id, name } }
+        }
+        if (sameName) return { status: 'exists', id: sameName.id, category: sameName, pending: null }
+        if (!sameId) return { status: 'retry', id: pending.id, category: null, pending: { id: pending.id, name } }
+        // The pending id is taken by a different category name; use a new id.
+      }
+      if (sameName) return { status: 'exists', id: sameName.id, category: sameName, pending: null }
+      const id = generateId('custom')
+      return { status: 'new', id, category: null, pending: { id, name } }
+    }
+
+    let graphemeSegmenter
+
+    /** Count user-perceived characters, or return null when Intl cannot. */
+    function countGraphemes(text) {
+      try {
+        if (typeof Intl === 'undefined' || typeof Intl.Segmenter !== 'function') return null
+        if (!graphemeSegmenter) graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+        let count = 0
+        for (const _segment of graphemeSegmenter.segment(text)) count += 1
+        return count
+      } catch {
+        return null
+      }
+    }
+
+    // Real DSH composer editor markers (dsh-client-ui-conversation 0.3.0-rc.5):
+    // command chip, reference chip, quote block, plus any non-editable node.
+    // The composer root itself is contenteditable="true", so it never matches.
+    const COMPOSER_STRUCTURED_SELECTOR = '[data-composer-command],[data-composer-chip],[data-composer-quote],[contenteditable="false"]'
+
+    /**
+     * Positive plain-DOM check. Return true (treat as structured/unknown) when
+     * the composer element is missing, disconnected, cannot be queried, or the
+     * query throws or finds any structured node. Only a connected element
+     * whose query succeeds with no match yields false.
+     */
+    function composerHasStructuredNodes(editor) {
+      if (!editor || editor.isConnected !== true || typeof editor.querySelector !== 'function') return true
+      try {
+        return editor.querySelector(COMPOSER_STRUCTURED_SELECTOR) !== null
+      } catch {
+        return true
+      }
+    }
+
+    /**
+     * Plan where the composer caret should land after a template insertion.
+     *
+     * The host InputState.draft is a clipboard-text projection and TokenSpan is
+     * in detect coordinates (each chip is one U+FFFC), so empty occurrences do
+     * not prove a plain draft: command chips are not occurrences, claims live
+     * in phase/claim, and quotes are not occurrences either. Require positive
+     * evidence: phase exactly 'plain' (the host's normal editing phase; its
+     * union also includes adjudicating/claimed/submitting/sending, all
+     * rejected here), no claim, an empty occurrences array, a caller-verified DOM with no
+     * structured nodes (hasStructuredNodes === false from
+     * composerHasStructuredNodes on the live composer element), and the same
+     * draft snapshot revision. In dsh-client-ui-conversation 0.3.0-rc.5 both
+     * TokenSpan and InputState carry a required numeric draftRev
+     * (captureInsertion returns { ...caretSpan(), draftRev: this.rev }), so a
+     * span captured for an older draft must not be combined with a newer
+     * InputState. Missing, non-safe-integer, negative or unequal revisions
+     * fall back conservatively.
+     *
+     * Only then is the caret step count the number of grapheme clusters in the
+     * updated prefix draft.slice(0, start) + inserted content, because
+     * selection.modify('move', 'forward', 'character') advances by grapheme
+     * cluster rather than UTF-16 code unit. Anything unproven (no input state,
+     * non-plain/unknown phase, claim, occurrences, missing DOM, structured
+     * nodes, malformed span, or no Segmenter) conservatively collapses to the
+     * end of the composer instead of guessing how host markers map to DOM.
+     */
+    function computeInsertionTarget({ inputState, span, content, hasStructuredNodes } = {}) {
+      const fallback = { offset: null, preferEnd: true }
+      if (!inputState || !Array.isArray(inputState.occurrences) || inputState.occurrences.length !== 0) return fallback
+      if (inputState.phase !== 'plain' || inputState.claim != null) return fallback
+      if (hasStructuredNodes !== false) return fallback
+      const draft = inputState.draft
+      if (typeof draft !== 'string') return fallback
+      if (!span || !Number.isInteger(span.start) || !Number.isInteger(span.end)) return fallback
+      if (span.start < 0 || span.end < span.start || span.end > draft.length) return fallback
+      if (!Number.isSafeInteger(inputState.draftRev) || !Number.isSafeInteger(span.draftRev)
+        || inputState.draftRev < 0 || span.draftRev < 0 || inputState.draftRev !== span.draftRev) {
+        return fallback
+      }
+      // At the very end of the draft (including a selection that reaches the
+      // end), collapsing to the end is already the correct final caret.
+      if (span.end === draft.length) return fallback
+      const inserted = typeof content === 'string' ? content : ''
+      const steps = countGraphemes(draft.slice(0, span.start) + inserted)
+      if (!Number.isInteger(steps) || steps < 0) return fallback
+      return { offset: steps, preferEnd: false }
+    }
+
+    /**
      * Return keyboard focus to the host composer and place the caret after the
      * inserted text. The host's InputActions intentionally expose insertion
      * but not focus, so this only manages the browser selection on the
@@ -461,7 +668,10 @@ window.__ModuleLoader__.load({
       if (!selection) return true
       const range = document.createRange()
       range.selectNodeContents(editor)
-      if (!target || target.preferEnd || typeof target.offset !== 'number' || typeof selection.modify !== 'function') {
+      const steps = target && !target.preferEnd && Number.isInteger(target.offset) && target.offset >= 0
+        ? target.offset
+        : null
+      if (steps === null || typeof selection.modify !== 'function') {
         range.collapse(false)
         selection.removeAllRanges()
         selection.addRange(range)
@@ -470,7 +680,7 @@ window.__ModuleLoader__.load({
       range.collapse(true)
       selection.removeAllRanges()
       selection.addRange(range)
-      for (let index = 0; index < target.offset; index += 1) selection.modify('move', 'forward', 'character')
+      for (let index = 0; index < steps; index += 1) selection.modify('move', 'forward', 'character')
       return true
     }
 
@@ -926,6 +1136,22 @@ window.__ModuleLoader__.load({
       useSyncExternalStore(subscribeLocale, localeRevision, localeRevision)
     }
 
+    /**
+     * Confirmation is authorized against the preview snapshot. A cached
+     * library revision can lag behind another window while the preview itself
+     * was just validated against the newer snapshot, so both request fields
+     * come from the candidate summary; the server still enforces the binding.
+     */
+    function importConfirmRequest(candidate, mode) {
+      const previewRevision = candidate?.summary?.baseRevision
+      return {
+        expectedRevision: previewRevision,
+        previewRevision,
+        mode,
+        document: candidate?.document,
+      }
+    }
+
     async function loadLibrary(signal) {
       const response = await fetch(API, {
         method: 'GET',
@@ -1254,6 +1480,10 @@ window.__ModuleLoader__.load({
       const aiAbortRef = useRef(null)
       const aiBusyRef = useRef(false)
       const aiDraftIdRef = useRef(null)
+      // Pending stable-id intents for create / duplicate / new category.
+      const createIntentRef = useRef(null)
+      const copyIntentRef = useRef(null)
+      const categoryIntentRef = useRef(null)
       const exportingRef = useRef(false)
       const importAbortRef = useRef(null)
       const importBusyRef = useRef(false)
@@ -1440,6 +1670,20 @@ window.__ModuleLoader__.load({
           const { status, payload } = await writeLibrary(library.revision, draft)
           if (status === 409 && payload.library) {
             setLibrary(payload.library)
+            // Stable-id flows may discover their previous write already
+            // landed. They can resolve the conflict as success/known error;
+            // otherwise fall through to the ordinary conflict notice.
+            const reconciled = options.reconcileConflict ? options.reconcileConflict(payload.library) : undefined
+            if (reconciled?.handled) {
+              if (reconciled.successKey) {
+                setNotice({ kind: 'success', text: t(reconciled.successKey, reconciled.params || {}) })
+              }
+              if (reconciled.errorKey) {
+                setNotice({ kind: 'error', text: t(reconciled.errorKey, reconciled.params || {}) })
+              }
+              if (reconciled.onResolved) reconciled.onResolved(payload.library)
+              return reconciled.saved ? payload.library : null
+            }
             let conflictKey = options.conflictKey
             if (options.onConflict) {
               const override = options.onConflict(payload.library)
@@ -1474,6 +1718,9 @@ window.__ModuleLoader__.load({
 
       function startCreate() {
         if (locked) return
+        createIntentRef.current = { id: makeId('tpl') }
+        copyIntentRef.current = null
+        categoryIntentRef.current = null
         let target = GENERAL
         if (activeFilter !== ALL && activeFilter !== FAVORITES
           && library.categories.some(category => category.id === activeFilter)) {
@@ -1493,6 +1740,9 @@ window.__ModuleLoader__.load({
 
       function startEdit(template) {
         if (locked) return
+        createIntentRef.current = null
+        copyIntentRef.current = null
+        categoryIntentRef.current = null
         setForm({
           title: template.title,
           description: template.description,
@@ -1513,6 +1763,8 @@ window.__ModuleLoader__.load({
 
       function cancelEditing() {
         if (savingRef.current) return
+        createIntentRef.current = null
+        copyIntentRef.current = null
         setMode('preview')
         setEditingId(null)
         setDirty(false)
@@ -1523,6 +1775,9 @@ window.__ModuleLoader__.load({
       function startAiImport() {
         if (locked) return
         aiDraftIdRef.current = null
+        createIntentRef.current = null
+        copyIntentRef.current = null
+        categoryIntentRef.current = null
         setAiRaw('')
         setAiResult(null)
         setAiStage(null)
@@ -1661,6 +1916,9 @@ window.__ModuleLoader__.load({
 
       function startImportBackup() {
         if (locked || exportingRef.current || importBusyRef.current) return
+        createIntentRef.current = null
+        copyIntentRef.current = null
+        categoryIntentRef.current = null
         setImportText('')
         setImportFileName('')
         setImportStage(null)
@@ -1843,17 +2101,17 @@ window.__ModuleLoader__.load({
         setImportError('')
         setNotice(null)
         try {
-          const payload = await backupApi({
-            expectedRevision: library.revision,
-            previewRevision: importCandidate.summary.baseRevision,
-            mode: importMode,
-            document: importCandidate.document,
-          })
+          // Both revisions bind to the preview snapshot, not to a possibly
+          // stale cached library.revision. The server still re-checks the
+          // preview/current revision under the write lock.
+          const payload = await backupApi(importConfirmRequest(importCandidate, importMode))
           const report = payload.report
           setLibrary(payload.library)
           setNotice({
             kind: 'success',
-            text: report.mode === 'replace'
+            text: payload.replayed === true
+              ? t('importReplayedNotice')
+              : report.mode === 'replace'
               ? t('importConfirmedReplaceNotice', {
                 templates: report.templatesAdded,
                 categories: report.categoriesAdded,
@@ -1907,6 +2165,41 @@ window.__ModuleLoader__.load({
         setNotice(current => (current && current.kind === 'info' ? null : current))
       }
 
+      function completeTemplateSave(savedTemplate, title) {
+        createIntentRef.current = null
+        setNotice({ kind: 'success', text: t('savedNotice', { title }) })
+        setMode('preview')
+        setEditingId(null)
+        setDirty(false)
+        setFormError('')
+        setQuery('')
+        setActiveFilter(previous => (
+          previous === ALL
+          || (previous === FAVORITES && savedTemplate.favorite)
+          || previous === savedTemplate.categoryId
+        ) ? previous : ALL)
+        setSelectedId(savedTemplate.id)
+      }
+
+      function completeDuplicateTemplate(savedTemplate) {
+        copyIntentRef.current = null
+        setNotice({ kind: 'success', text: t('duplicatedNotice', { title: savedTemplate.title }) })
+        setQuery('')
+        setActiveFilter(previous => (
+          previous === ALL || previous === savedTemplate.categoryId
+        ) ? previous : ALL)
+        setSelectedId(savedTemplate.id)
+      }
+
+      function completeCategoryAdded(category) {
+        categoryIntentRef.current = null
+        setNotice({ kind: 'success', text: t('categoryAddedNotice', { name: category.name }) })
+        setAddingCategory(false)
+        setCategoryDraft('')
+        setActiveFilter(category.id)
+        setSelectedId(null)
+      }
+
       async function handleSave(event) {
         if (event) event.preventDefault()
         if (savingRef.current || !form || !library) return
@@ -1940,7 +2233,19 @@ window.__ModuleLoader__.load({
         let savedId
         let draft
         if (mode === 'create') {
-          savedId = makeId('tpl')
+          const plan = planCreateTemplateIntent({
+            pendingId: createIntentRef.current?.id ?? null,
+            library,
+            fields,
+            generateId: prefix => makeId(prefix),
+          })
+          createIntentRef.current = { id: plan.id }
+          if (plan.alreadySaved) {
+            // The lost response's write is already here with these fields.
+            completeTemplateSave(plan.savedTemplate, title)
+            return
+          }
+          savedId = plan.id
           draft = {
             ...library,
             templates: [...library.templates, { id: savedId, ...fields, favorite: false, builtin: false }],
@@ -1955,14 +2260,35 @@ window.__ModuleLoader__.load({
           }
         }
         setFormError('')
+        let reconciledAsSaved = false
         const saved = await commit(draft, {
+          reconcileConflict: mode === 'create'
+            ? latest => {
+                const plan = planCreateTemplateIntent({
+                  pendingId: createIntentRef.current?.id ?? savedId,
+                  library: latest,
+                  fields,
+                  generateId: prefix => makeId(prefix),
+                })
+                createIntentRef.current = { id: plan.id }
+                if (!plan.alreadySaved) return undefined
+                reconciledAsSaved = true
+                return {
+                  handled: true,
+                  saved: true,
+                  onResolved: () => completeTemplateSave(plan.savedTemplate, title),
+                }
+              }
+            : undefined,
           onConflict: latest => {
+            if (mode !== 'edit') return undefined
             const before = library.templates.find(template => template.id === editingId)
             const remote = latest.templates.find(template => template.id === editingId)
             if (!shouldForkEditOnConflict(mode, before, remote)) return undefined
             // The target was edited or removed elsewhere (or it was a new
             // template). Keep the user's edits, but never write them over the
             // newer version: turn this draft into an additive new template.
+            createIntentRef.current = { id: makeId('tpl') }
             setMode('create')
             setEditingId(null)
             setDirty(true)
@@ -1970,24 +2296,13 @@ window.__ModuleLoader__.load({
             return 'editConflictPreserved'
           },
         })
-        if (!saved) return
+        if (!saved || reconciledAsSaved) return
         const savedTemplate = saved.templates.find(template => template.id === savedId)
         if (!savedTemplate) {
           setNotice({ kind: 'error', text: t('saveNotApplied') })
           return
         }
-        setNotice({ kind: 'success', text: t('savedNotice', { title }) })
-        setMode('preview')
-        setEditingId(null)
-        setDirty(false)
-        setFormError('')
-        setQuery('')
-        setActiveFilter(previous => (
-          previous === ALL
-          || (previous === FAVORITES && savedTemplate.favorite)
-          || previous === savedTemplate.categoryId
-        ) ? previous : ALL)
-        setSelectedId(savedTemplate.id)
+        completeTemplateSave(savedTemplate, title)
       }
 
       async function handleDelete(template) {
@@ -2028,24 +2343,60 @@ window.__ModuleLoader__.load({
       async function duplicateTemplate(source) {
         if (savingRef.current || locked) return
         const suffix = t('copySuffix')
-        const sourceTitle = Array.from(source.title)
-        const title = sourceTitle.length + charLength(suffix) > MAX_TITLE
-          ? sourceTitle.slice(0, Math.max(1, MAX_TITLE - charLength(suffix))).join('') + suffix
-          : source.title + suffix
-        const id = makeId('tpl')
-        const copy = { ...source, id, title, builtin: false, favorite: false }
+        const plan = planDuplicateTemplateIntent({
+          pending: copyIntentRef.current,
+          source,
+          library,
+          suffix,
+          generateId: prefix => makeId(prefix),
+        })
+        if (plan.status === 'already-saved') {
+          // A previous attempt already added this exact copy; just finish as
+          // if the lost response had arrived, without POSTing a second copy.
+          completeDuplicateTemplate(plan.savedTemplate)
+          return library
+        }
+        copyIntentRef.current = plan.pending
+        const { id, copy } = plan
         const index = library.templates.findIndex(item => item.id === source.id)
         const templates = library.templates.slice()
         templates.splice(index + 1, 0, copy)
         const saved = await commit({ ...library, templates }, {
-          successKey: 'duplicatedNotice',
-          params: { title },
-          onSuccess: () => {
-            setQuery('')
-            setActiveFilter(previous => (
-              previous === ALL || previous === copy.categoryId
-            ) ? previous : ALL)
-            setSelectedId(id)
+          onSuccess: savedLibrary => {
+            const savedTemplate = savedLibrary.templates.find(template => template.id === id)
+            if (savedTemplate) completeDuplicateTemplate(savedTemplate)
+            else setNotice({ kind: 'error', text: t('saveNotApplied') })
+          },
+          reconcileConflict: latest => {
+            const latestSource = latest.templates.find(template => template.id === source.id)
+            if (!latestSource) {
+              // The source disappeared in the refreshed library; the old
+              // duplication intent cannot be confirmed against it.
+              copyIntentRef.current = null
+              return undefined
+            }
+            const resolved = planDuplicateTemplateIntent({
+              pending: copyIntentRef.current,
+              source: latestSource,
+              library: latest,
+              suffix,
+              generateId: prefix => makeId(prefix),
+            })
+            if (resolved.status === 'already-saved') {
+              return {
+                handled: true,
+                saved: true,
+                onResolved: savedLibrary => {
+                  const savedTemplate = savedLibrary.templates.find(template => template.id === resolved.id)
+                    || resolved.savedTemplate
+                  completeDuplicateTemplate(savedTemplate)
+                },
+              }
+            }
+            // Unrelated conflict keeps the same pending id/copy for retry; a
+            // changed source or an id/content clash starts a fresh intent.
+            copyIntentRef.current = resolved.pending
+            return undefined
           },
         })
         return saved
@@ -2053,6 +2404,7 @@ window.__ModuleLoader__.load({
 
       function cancelAddCategory() {
         if (savingRef.current) return
+        categoryIntentRef.current = null
         setAddingCategory(false)
         setCategoryDraft('')
         setNotice(null)
@@ -2073,28 +2425,58 @@ window.__ModuleLoader__.load({
           setNotice({ kind: 'error', text: t('categoryTooLong') })
           return
         }
+        const plan = planCategoryIntent({
+          pending: categoryIntentRef.current,
+          library,
+          name,
+          generateId: prefix => makeId(prefix),
+        })
+        if (plan.status === 'already-saved') {
+          completeCategoryAdded(plan.category)
+          return
+        }
+        if (plan.status === 'exists') {
+          categoryIntentRef.current = null
+          setNotice({ kind: 'error', text: t('categoryExists') })
+          return
+        }
         if (library.categories.length >= MAX_CATEGORIES) {
           setNotice({ kind: 'error', text: t('categoryTooMany') })
           return
         }
-        const folded = name.toLocaleLowerCase()
-        if (library.categories.some(category => category.name.toLocaleLowerCase() === folded)) {
-          setNotice({ kind: 'error', text: t('categoryExists') })
-          return
-        }
-        const id = makeId('custom')
+        categoryIntentRef.current = plan.pending
+        const id = plan.id
         const draft = {
           ...library,
           categories: [...library.categories, { id, name, builtin: false }],
         }
         await commit(draft, {
-          successKey: 'categoryAddedNotice',
-          params: { name },
-          onSuccess: () => {
-            setAddingCategory(false)
-            setCategoryDraft('')
-            setActiveFilter(id)
-            setSelectedId(null)
+          onSuccess: savedLibrary => {
+            const savedCategory = savedLibrary.categories.find(category => category.id === id)
+            if (savedCategory) completeCategoryAdded(savedCategory)
+            else setNotice({ kind: 'error', text: t('saveNotApplied') })
+          },
+          reconcileConflict: latest => {
+            const resolved = planCategoryIntent({
+              pending: categoryIntentRef.current,
+              library: latest,
+              name,
+              generateId: prefix => makeId(prefix),
+            })
+            if (resolved.status === 'already-saved') {
+              return {
+                handled: true,
+                saved: true,
+                onResolved: () => completeCategoryAdded(resolved.category),
+              }
+            }
+            categoryIntentRef.current = resolved.pending
+            if (resolved.status === 'exists') {
+              // Another id already owns this name: report categoryExists and
+              // never append a duplicate category.
+              return { handled: true, saved: false, errorKey: 'categoryExists' }
+            }
+            return undefined
           },
         })
       }
@@ -2140,13 +2522,14 @@ window.__ModuleLoader__.load({
             const span = inputActions.captureInsertion()
             ok = inputActions.insertText(selected.content, span) === true
             if (ok) {
-              const state = bridge.inputState
-              const plain = !state || state.occurrences.length === 0
-              const atEnd = !!state && plain && span.start === span.end && span.start >= state.draft.length
-              bridge.insertionTarget = {
-                offset: span.start + selected.content.length,
-                preferEnd: atEnd || !plain,
-              }
+              bridge.insertionTarget = computeInsertionTarget({
+                inputState: bridge.inputState,
+                span,
+                content: selected.content,
+                // Query the live composer captured from the host; missing DOM
+                // or an uncertain query makes the helper fall back to the end.
+                hasStructuredNodes: composerHasStructuredNodes(bridge.composerEl),
+              })
               if (typeof inputActions.persistDraft === 'function') inputActions.persistDraft()
             }
           }
@@ -2352,6 +2735,7 @@ window.__ModuleLoader__.load({
             disabled: locked || library.categories.length >= MAX_CATEGORIES,
             onClick: () => {
               if (locked) return
+              categoryIntentRef.current = null
               setAddingCategory(true)
               setCategoryDraft('')
               setNotice(null)
@@ -3146,7 +3530,18 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots', 'locale'],
-      __test: { sameTemplateFields, shouldForkEditOnConflict },
+      __test: {
+        sameTemplateFields,
+        shouldForkEditOnConflict,
+        planCreateTemplateIntent,
+        planDuplicateTemplateIntent,
+        planCategoryIntent,
+        duplicateTemplateTitle,
+        importConfirmRequest,
+        computeInsertionTarget,
+        composerHasStructuredNodes,
+        focusComposerAfterInsert,
+      },
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: DICT_ZH, en: DICT_EN }), 'prompt-vault: dictionaries')
         const t = ctx.locale.bind(NS)

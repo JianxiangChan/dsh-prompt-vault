@@ -6,9 +6,10 @@
  * organization calls only the model provider configured in the current DSH.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { link, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
+import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
   createDefaultLibrary,
   GENERAL_CATEGORY_ID,
@@ -44,10 +45,23 @@ export const BACKUP_FORMAT_VERSION = 1
 
 /** Raw pasted text is bounded before it is sent to a model. */
 export const MAX_ORGANIZE_INPUT = 6000
+/**
+ * Hard cap on streamed model text. A legal 20,000-character prompt can grow
+ * substantially inside JSON (quotes, newlines, unicode escapes, emoji), so
+ * leave generous escape headroom while still bounding time and memory.
+ */
+export const MAX_AI_STREAM_CHARS = 512 * 1024
 const AI_MAX_TAGS = 8
 const AI_MAX_OUTPUT_TOKENS = 4096
-const AI_TIMEOUT_MS = 90_000
+export const AI_TIMEOUT_MS = 90_000
 const AI_BODY_BYTES = 64 * 1024
+
+/** A per-file lock only guards the short read-check-write critical section. */
+const LOCK_RECORD_VERSION = 1
+const DEFAULT_LOCK_TIMEOUT_MS = 10_000
+const DEFAULT_LOCK_RETRY_MIN_MS = 5
+const DEFAULT_LOCK_RETRY_MAX_MS = 50
+const LINK_UNSUPPORTED_CODES = new Set(['EPERM', 'ENOSYS', 'EOPNOTSUPP', 'ENOTSUP', 'EXDEV', 'EINVAL'])
 
 /** Request bodies are small JSON documents; reject oversized payloads early. */
 const MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -67,6 +81,20 @@ export class LibraryConflictError extends Error {
     this.name = 'LibraryConflictError'
     this.code = 'conflict'
     this.current = current
+  }
+}
+
+/**
+ * Another process kept the per-file write lock past the bounded wait. Callers
+ * may retry: nothing was written and the lock was not stolen.
+ */
+export class LibraryBusyError extends Error {
+  constructor(message = 'The prompt library is being written by another process. Please try again.') {
+    super(message)
+    this.name = 'LibraryBusyError'
+    this.code = 'library-busy'
+    this.status = 503
+    this.retryable = true
   }
 }
 
@@ -470,6 +498,77 @@ export function prepareImportCommit(current, imported, mode, previewRevision) {
   return applyImportedLibrary(current, imported, mode)
 }
 
+/** A replayed import added nothing now; report the stored state truthfully. */
+function replayImportReport(saved, imported, mode) {
+  if (mode === 'merge') {
+    // Merging the same backup into the library that already contains the
+    // result naturally reports zero additions and the entries already present.
+    return mergeImportedLibrary(saved, imported).report
+  }
+  const report = applyImportedLibrary(saved, imported, 'replace').report
+  return {
+    ...report,
+    templatesAdded: 0,
+    categoriesAdded: 0,
+    templatesAlreadyPresent: imported.templates.length,
+    categoriesAlreadyPresent: imported.categories.length,
+    addedTemplateTitles: [],
+    addedCategoryNames: [],
+    firstAddedId: null,
+  }
+}
+
+/**
+ * Confirm a validated import against the live store. The preview revision
+ * must agree with both the caller's expected revision and the snapshot the
+ * draft is built from; the store is then asked to save against that verified
+ * snapshot revision only. A client can never supply a "future" expected
+ * revision to let an old draft overwrite a concurrent write.
+ *
+ * Returns `{ library, report, written, replayed }`. `written === false` and
+ * `replayed === true` means the exact result was already on disk (for example
+ * a retry after a lost response); the report then claims no new additions.
+ */
+export async function commitImportedLibrary(store, { imported, mode, previewRevision, expectedRevision }) {
+  if (mode !== 'merge' && mode !== 'replace') {
+    throw new ImportValidationError('import-invalid-mode', 'Import mode must be merge or replace.', 400)
+  }
+  // Read the latest on-disk snapshot so a stale cached state cannot authorize
+  // a draft; if this store is a test double without readFresh, use read().
+  const current = typeof store.readFresh === 'function' ? await store.readFresh() : await store.read()
+  if (!Number.isSafeInteger(previewRevision) || previewRevision < 0
+    || expectedRevision !== previewRevision || expectedRevision > current.revision) {
+    throw new ImportPreviewStaleError(current)
+  }
+  if (expectedRevision < current.revision) {
+    // The library advanced after this preview. An old draft may never
+    // overwrite that; the only safe outcome for an older confirmation is an
+    // exact no-op when the live library already contains the import's result.
+    const { library: settled, report } = applyImportedLibrary(current, imported, mode)
+    if (!sameLibraryContent(settled, current)) {
+      throw new LibraryConflictError(clone(current))
+    }
+    return {
+      library: clone(current),
+      report: mode === 'merge' ? report : replayImportReport(current, imported, mode),
+      written: false,
+      replayed: true,
+    }
+  }
+  const { library: draft, report } = prepareImportCommit(current, imported, mode, previewRevision)
+  // Deliberately current.revision, never a separately supplied revision.
+  const { library: saved, written, replayed } = await store.saveDetailed(current.revision, draft)
+  if (written) {
+    return { library: saved, report, written: true, replayed: false }
+  }
+  return {
+    library: saved,
+    report: replayImportReport(saved, imported, mode),
+    written: false,
+    replayed: replayed === true,
+  }
+}
+
 /** Resolve the plugin-owned data file. DSH_HOME wins over ~/.dsh. */
 export function resolveLibraryPath(env = process.env, home = homedir()) {
   const dshHome = typeof env.DSH_HOME === 'string' && env.DSH_HOME.trim() !== ''
@@ -482,40 +581,264 @@ function clone(value) {
   return structuredClone(value)
 }
 
+/** Read, parse and normalize the on-disk library without writing anything. */
+async function readLibraryFile(file, read = readFile) {
+  let text
+  try {
+    text = await read(file, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return createDefaultLibrary()
+    throw error
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error('The prompt library file is not valid JSON; it was left untouched.')
+  }
+  const normalized = normalizeLibrary(parsed)
+  const revision = Number.isSafeInteger(parsed.revision) && parsed.revision >= 0 ? parsed.revision : 0
+  return { ...normalized, version: LIBRARY_VERSION, revision }
+}
+
+function sameLibraryContent(left, right) {
+  return JSON.stringify({ categories: left.categories, templates: left.templates })
+    === JSON.stringify({ categories: right.categories, templates: right.templates })
+}
+
+function newLockRecord() {
+  return {
+    version: LOCK_RECORD_VERSION,
+    pid: process.pid,
+    hostname: hostname(),
+    token: randomUUID(),
+    createdAt: new Date().toISOString(),
+  }
+}
+
+function isLockRecord(value) {
+  return typeof value === 'object'
+    && value !== null
+    && !Array.isArray(value)
+    && value.version === LOCK_RECORD_VERSION
+    && Number.isSafeInteger(value.pid)
+    && value.pid > 0
+    && typeof value.hostname === 'string'
+    && value.hostname.length > 0
+    && typeof value.token === 'string'
+    && value.token.length > 0
+}
+
+/**
+ * Only an explicit ESRCH proves that the recorded local PID is gone. Any other
+ * answer (alive, EPERM, a reused PID, or an unknown error) is treated as alive
+ * so a live or unidentifiable owner's lock is never stolen.
+ */
+function defaultIsProcessAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return true
+  if (pid === process.pid) return true
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error?.code !== 'ESRCH'
+  }
+}
+
+/**
+ * Publish a fully written lock record under an exclusive name. The record is
+ * prepared in a private temp file and hard-linked into place, so a visible
+ * lock never has a half-written or empty body. Filesystems without hard links
+ * fall back to O_EXCL creation (the lock is then briefly empty while written;
+ * an empty/unknown body is never reclaimed automatically).
+ */
+async function publishExclusiveLock(path, record) {
+  const temp = join(dirname(path), `.${process.pid}.${randomUUID()}.lock.tmp`)
+  let handle
+  try {
+    handle = await open(temp, 'wx', 0o600)
+    await handle.writeFile(JSON.stringify(record), 'utf8')
+    await handle.sync()
+    await handle.close()
+    handle = undefined
+    try {
+      await link(temp, path)
+      return true
+    } catch (error) {
+      if (error?.code === 'EEXIST') return false
+      if (!LINK_UNSUPPORTED_CODES.has(error?.code)) throw error
+    }
+    let lockHandle
+    try {
+      lockHandle = await open(path, 'wx', 0o600)
+      await lockHandle.writeFile(JSON.stringify(record), 'utf8')
+      await lockHandle.sync()
+      return true
+    } catch (error) {
+      if (error?.code === 'EEXIST') return false
+      // We created this lock file with O_EXCL, so removing an incomplete one
+      // of our own cannot delete another owner's lock.
+      await rm(path, { force: true }).catch(() => {})
+      throw error
+    } finally {
+      if (lockHandle !== undefined) await lockHandle.close().catch(() => {})
+    }
+  } finally {
+    if (handle !== undefined) await handle.close().catch(() => {})
+    await rm(temp, { force: true }).catch(() => {})
+  }
+}
+
+async function inspectLock(path) {
+  let text
+  try {
+    text = await readFile(path, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { status: 'missing' }
+    throw error
+  }
+  try {
+    const record = JSON.parse(text)
+    if (isLockRecord(record)) return { status: 'record', record }
+  } catch {
+    // Fall through to "unknown": never reclaim an unparseable lock.
+  }
+  return { status: 'unknown' }
+}
+
+/** Delete a lock only after proving it still carries our own unique token. */
+async function releaseOwnedLock(path, token) {
+  let record
+  try {
+    record = JSON.parse(await readFile(path, 'utf8'))
+  } catch {
+    return false
+  }
+  if (!isLockRecord(record) || record.token !== token) return false
+  try {
+    await rm(path, { force: true })
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * Durable JSON store with serialized, atomic writes and optimistic revisions.
  * Exported separately so tests can use an owned temporary file.
+ *
+ * In-process saves queue on `tail`; across processes (two Hosts sharing one
+ * DSH_HOME) a per-file lock guards a short critical section that re-reads the
+ * disk before deciding. No network or model call ever runs under this lock.
  */
-export function createLibraryStore(file) {
+export function createLibraryStore(file, options = {}) {
+  const lockPath = `${file}.lock`
+  const reclaimPath = `${lockPath}.reclaim`
+  const lockTimeoutMs = Number.isFinite(options.lockTimeoutMs) && options.lockTimeoutMs >= 0
+    ? options.lockTimeoutMs
+    : DEFAULT_LOCK_TIMEOUT_MS
+  const lockRetryMinMs = Number.isFinite(options.lockRetryMinMs) && options.lockRetryMinMs > 0
+    ? options.lockRetryMinMs
+    : DEFAULT_LOCK_RETRY_MIN_MS
+  const lockRetryMaxMs = Number.isFinite(options.lockRetryMaxMs) && options.lockRetryMaxMs >= lockRetryMinMs
+    ? options.lockRetryMaxMs
+    : Math.max(DEFAULT_LOCK_RETRY_MAX_MS, lockRetryMinMs)
+  const isOwnerAlive = typeof options.isProcessAlive === 'function'
+    ? options.isProcessAlive
+    : defaultIsProcessAlive
+  // Test seam: lets a regression pause one read to exercise the local cache
+  // generation guard below. Production always uses fs/promises readFile.
+  const readSource = typeof options.readFile === 'function' ? options.readFile : readFile
   let state
+  let stateGeneration = 0
   let loading
   let tail = Promise.resolve()
 
-  async function load() {
-    let text
+  /** Every local cache update advances the generation, atomically in JS. */
+  function updateCached(next) {
+    state = next
+    stateGeneration += 1
+  }
+
+  function ownerIsAlive(pid) {
     try {
-      text = await readFile(file, 'utf8')
-    } catch (error) {
-      if (error?.code === 'ENOENT') {
-        state = createDefaultLibrary()
-        return state
-      }
-      throw error
-    }
-    let parsed
-    try {
-      parsed = JSON.parse(text)
+      return isOwnerAlive(pid) !== false
     } catch {
-      throw new Error('The prompt library file is not valid JSON; it was left untouched.')
+      return true
     }
-    const normalized = normalizeLibrary(parsed)
-    const revision = Number.isSafeInteger(parsed.revision) && parsed.revision >= 0 ? parsed.revision : 0
-    state = { ...normalized, version: LIBRARY_VERSION, revision }
+  }
+
+  function isReclaimable(record) {
+    // A lock from another host cannot be judged with this machine's PID table.
+    return record.hostname === hostname() && !ownerIsAlive(record.pid)
+  }
+
+  /**
+   * Remove a dead owner's lock while holding a second O_EXCL guard, then
+   * re-check the exact token. This prevents two reclaimers from deleting a
+   * freshly acquired live lock that replaced the dead one between read and rm.
+   */
+  async function reclaimDeadLock(observed) {
+    const guard = newLockRecord()
+    if (!await publishExclusiveLock(reclaimPath, guard)) return false
+    try {
+      const current = await inspectLock(lockPath)
+      if (current.status === 'record'
+        && current.record.token === observed.token
+        && isReclaimable(current.record)) {
+        await rm(lockPath, { force: true })
+        return true
+      }
+      return false
+    } finally {
+      await releaseOwnedLock(reclaimPath, guard.token)
+    }
+  }
+
+  async function acquireLock() {
+    const deadline = Date.now() + lockTimeoutMs
+    let wait = lockRetryMinMs
+    for (;;) {
+      const record = newLockRecord()
+      if (await publishExclusiveLock(lockPath, record)) return record.token
+      const observed = await inspectLock(lockPath)
+      if (observed.status === 'missing') continue
+      if (observed.status === 'record' && isReclaimable(observed.record)) {
+        if (await reclaimDeadLock(observed.record)) continue
+      }
+      if (Date.now() >= deadline) {
+        throw new LibraryBusyError()
+      }
+      await delay(wait)
+      wait = Math.min(wait * 2, lockRetryMaxMs)
+    }
+  }
+
+  async function load() {
+    const generation = stateGeneration
+    const disk = await readLibraryFile(file, readSource)
+    // A concurrent readFresh may already have published a newer snapshot;
+    // never overwrite it with the older text this initial load started on.
+    if (stateGeneration === generation) updateCached(disk)
     return state
   }
 
+  /**
+   * Share one in-flight load between concurrent callers. Only a successful
+   * result stays cached; a rejected load clears just its own promise so a
+   * later read (or save) can retry after the user repairs the file.
+   */
   async function ready() {
-    loading ??= load()
+    if (state !== undefined) return state
+    if (loading === undefined) {
+      const attempt = load()
+      loading = attempt
+      const settle = () => {
+        if (loading === attempt) loading = undefined
+      }
+      // Both handlers are supplied so the cleanup chain itself never rejects.
+      attempt.then(settle, settle)
+    }
     await loading
     return state
   }
@@ -545,43 +868,76 @@ export function createLibraryStore(file) {
     return run
   }
 
+  /**
+   * Return `{ library, written, replayed }`. `written` is true only when a new
+   * revision was persisted; `replayed` marks an identical stale-retry no-op.
+   */
+  async function saveDetailed(expectedRevision, library) {
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+      invalid('expectedRevision must be a non-negative integer')
+    }
+    // Validate before entering the write queue so malformed requests cannot
+    // change the ordering of durable writes.
+    const normalized = normalizeLibrary(library)
+    return enqueue(async () => {
+      await ready()
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      const token = await acquireLock()
+      try {
+        // The cached state may be stale when another process (or another store
+        // in this process) wrote last. Only the disk read under the lock is
+        // allowed to authorize a write.
+        const disk = await readLibraryFile(file, readSource)
+        updateCached(disk)
+        if (disk.revision !== expectedRevision) {
+          // Retrying an identical write after a lost response is a no-op, not
+          // a conflict. Different content from a stale draft always conflicts.
+          if (sameLibraryContent(disk, normalized)) {
+            return { library: clone(disk), written: false, replayed: true }
+          }
+          throw new LibraryConflictError(clone(disk))
+        }
+        const next = { ...normalized, version: LIBRARY_VERSION, revision: disk.revision + 1 }
+        await persist(next)
+        updateCached(next)
+        return { library: clone(next), written: true, replayed: false }
+      } finally {
+        await releaseOwnedLock(lockPath, token)
+      }
+    })
+  }
+
   return {
     get file() {
       return file
+    },
+    get lockFile() {
+      return lockPath
     },
     async read() {
       await ready()
       return clone(state)
     },
-    async save(expectedRevision, library) {
-      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
-        invalid('expectedRevision must be a non-negative integer')
+    /** Bypass the success cache to observe another process's latest write. */
+    async readFresh() {
+      // A fresh read runs outside the write queue, so a same-store load/save
+      // may update the cache while readFile is pending. Only replace the
+      // cache if no local generation moved during the read; otherwise this
+      // possibly older snapshot must never be written back. Retry once, then
+      // report the newer local cache if updates still overlap.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const generation = stateGeneration
+        const disk = await readLibraryFile(file, readSource)
+        if (stateGeneration !== generation) continue
+        updateCached(disk)
+        return clone(disk)
       }
-      // Validate before entering the write queue so malformed requests cannot
-      // change the ordering of durable writes.
-      const normalized = normalizeLibrary(library)
-      return enqueue(async () => {
-        await ready()
-        if (state.revision !== expectedRevision) {
-          // Retrying an identical write after a lost response is a no-op, not
-          // a conflict. This keeps retries idempotent without letting stale or
-          // different content overwrite a newer library.
-          const unchanged = JSON.stringify({
-            categories: state.categories,
-            templates: state.templates,
-          }) === JSON.stringify({
-            categories: normalized.categories,
-            templates: normalized.templates,
-          })
-          if (unchanged) return clone(state)
-          throw new LibraryConflictError(clone(state))
-        }
-        const next = { ...normalized, version: LIBRARY_VERSION, revision: state.revision + 1 }
-        await persist(next)
-        state = next
-        return clone(next)
-      })
+      return clone(state)
     },
+    async save(expectedRevision, library) {
+      return (await saveDetailed(expectedRevision, library)).library
+    },
+    saveDetailed,
   }
 }
 
@@ -686,10 +1042,19 @@ export function parseOrganizedTemplate(raw, categories) {
   const rawCategory = typeof parsed.categoryId === 'string'
     ? parsed.categoryId
     : typeof parsed.category === 'string' ? parsed.category : ''
-  const wanted = rawCategory.trim().toLocaleLowerCase()
-  const matchedCategory = categories.find(category => (
-    category.id.toLocaleLowerCase() === wanted || category.name.toLocaleLowerCase() === wanted
-  ))
+  const wanted = rawCategory.trim()
+  const folded = wanted.toLocaleLowerCase()
+  // Resolution order: exact id (case-sensitive), then category name
+  // case-insensitively, then a case-folded id only when it names exactly one
+  // category. Never take the first accidental match among Foo/foo.
+  let matchedCategory = wanted === '' ? undefined : categories.find(category => category.id === wanted)
+  if (!matchedCategory && folded !== '') {
+    matchedCategory = categories.find(category => category.name.toLocaleLowerCase() === folded)
+  }
+  if (!matchedCategory && folded !== '') {
+    const foldedIds = categories.filter(category => category.id.toLocaleLowerCase() === folded)
+    if (foldedIds.length === 1) matchedCategory = foldedIds[0]
+  }
   const fallbackCategory = categories.find(category => category.id === GENERAL_CATEGORY_ID) || categories[0]
   const categoryId = matchedCategory?.id || fallbackCategory?.id || GENERAL_CATEGORY_ID
 
@@ -700,10 +1065,49 @@ export function parseOrganizedTemplate(raw, categories) {
  * Call the currently selected DSH model and return one validated template
  * draft. Only `text` and existing category names/ids leave the process.
  */
-export async function organizeWithModel({ llm, selection, text, categories, signal, maxTokens = AI_MAX_OUTPUT_TOKENS }) {
+export async function organizeWithModel({
+  llm,
+  selection,
+  text,
+  categories,
+  signal,
+  maxTokens = AI_MAX_OUTPUT_TOKENS,
+  timeoutMs = AI_TIMEOUT_MS,
+  maxOutputChars = MAX_AI_STREAM_CHARS,
+}) {
   const { system, user } = buildOrganizePrompt(text, categories)
+  if (signal?.aborted) throw new OrganizeError('aborted', 'The request was aborted.', 499)
+
   let output = ''
   let finish
+  let iterator
+  let exhausted = false
+  let hardStop
+  let rejectAbort
+  const abortPromise = new Promise((_, reject) => { rejectAbort = reject })
+  // The abort promise may reject while no next() is being raced (for example
+  // when a late timer fires). Mark it handled so it can never surface as an
+  // unhandled rejection.
+  abortPromise.catch(() => {})
+  const controller = new AbortController()
+  const stop = error => {
+    if (hardStop === undefined) {
+      hardStop = error
+      rejectAbort(hardStop)
+    }
+    controller.abort()
+  }
+  const onExternalAbort = () => {
+    stop(new OrganizeError('aborted', 'The request was aborted.', 499))
+  }
+  if (signal !== undefined) signal.addEventListener('abort', onExternalAbort, { once: true })
+  if (signal?.aborted) onExternalAbort()
+  const effectiveTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : AI_TIMEOUT_MS
+  const timer = setTimeout(() => {
+    stop(new OrganizeError('ai-timeout', 'The model did not finish in time.', 504))
+  }, effectiveTimeoutMs)
+  const maxChars = Number.isFinite(maxOutputChars) && maxOutputChars >= 0 ? maxOutputChars : MAX_AI_STREAM_CHARS
+
   try {
     const stream = llm.stream({
       provider: selection.provider,
@@ -711,23 +1115,65 @@ export async function organizeWithModel({ llm, selection, text, categories, sign
       system,
       messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
       maxTokens,
-      ...(signal === undefined ? {} : { signal }),
+      signal: controller.signal,
     })
-    for await (const chunk of stream) {
-      if (chunk.type === 'text-delta') output += chunk.text
-      else if (chunk.type === 'finish') finish = chunk
+    const getIterator = stream?.[Symbol.asyncIterator] ?? stream?.[Symbol.iterator]
+    if (typeof getIterator !== 'function') throw new TypeError('The model stream is not iterable.')
+    iterator = getIterator.call(stream)
+    for (;;) {
+      if (hardStop !== undefined) throw hardStop
+      // Drive the iterator explicitly so a next() that ignores the abort signal
+      // can never hold the request open. Promise.race attaches handlers to
+      // next(), so a rejection arriving after we stopped waiting is consumed.
+      const nextPromise = (async () => iterator.next())()
+      const step = await Promise.race([nextPromise, abortPromise])
+      if (hardStop !== undefined) throw hardStop
+      if (step.done) {
+        exhausted = true
+        break
+      }
+      const chunk = step.value
+      if (chunk.type === 'text-delta') {
+        output += chunk.text
+        if (output.length > maxChars) {
+          stop(new OrganizeError('ai-output-too-long', 'The model output exceeded the safe streaming size limit.', 422))
+          throw hardStop
+        }
+      } else if (chunk.type === 'finish') {
+        finish = chunk
+      }
     }
   } catch (error) {
+    if (error === hardStop && error instanceof OrganizeError) throw error
+    if (hardStop !== undefined) throw hardStop
     if (signal?.aborted) throw new OrganizeError('aborted', 'The request was aborted.', 499)
     throw new OrganizeError('ai-provider-error', clipText(String(error?.message || error), 300), 502)
+  } finally {
+    clearTimeout(timer)
+    if (signal !== undefined) signal.removeEventListener('abort', onExternalAbort)
+    // Ask the provider to stop, but never wait for it: an uncooperative
+    // iterator may leave next()/return() pending forever. Its eventual
+    // rejection is consumed by the race / this handler. HTTP and memory are
+    // bounded on our side; the upstream request itself may still run on.
+    if (iterator !== undefined && !exhausted && typeof iterator.return === 'function') {
+      try {
+        const returned = iterator.return()
+        if (returned !== null && typeof returned === 'object' && typeof returned.then === 'function') {
+          returned.then(undefined, () => {})
+        }
+      } catch {
+        // Best-effort only.
+      }
+    }
   }
-  if (signal?.aborted) throw new OrganizeError('aborted', 'The request was aborted.', 499)
+
+  if (hardStop !== undefined) throw hardStop
   if (!finish) throw new OrganizeError('ai-provider-error', 'The model stream ended without a result.', 502)
-  if (finish.reason.kind === 'error') {
+  if (finish.reason?.kind === 'error') {
     throw new OrganizeError('ai-provider-error', clipText(String(finish.reason.failure?.message || 'The model request failed.'), 300), 502)
   }
-  if (finish.reason.kind === 'aborted') throw new OrganizeError('aborted', 'The model request was aborted.', 499)
-  if (finish.reason.kind === 'max-tokens') {
+  if (finish.reason?.kind === 'aborted') throw new OrganizeError('aborted', 'The model request was aborted.', 499)
+  if (finish.reason?.kind === 'max-tokens') {
     throw new OrganizeError('ai-output-truncated', 'The model output reached the token limit.', 422)
   }
   return parseOrganizedTemplate(output, categories)
@@ -762,8 +1208,13 @@ async function readBoundedBody(req, maxBytes = MAX_BODY_BYTES) {
  * Register the library route. Every request requires WebServer admission and
  * an owner Peer; the browser never receives filesystem error details.
  */
-export function apply(ctx) {
-  const store = createLibraryStore(resolveLibraryPath())
+export function apply(ctx, options = {}) {
+  const store = options.store ?? createLibraryStore(options.file ?? resolveLibraryPath(), options.storeOptions)
+  const aiTimeoutMs = options.aiTimeoutMs ?? AI_TIMEOUT_MS
+  const aiMaxOutputChars = options.aiMaxOutputChars ?? MAX_AI_STREAM_CHARS
+  // Reads on the routes observe other processes' writes; the optimistic
+  // revision check for writes still happens under the store's lock.
+  const readLatest = () => (typeof store.readFresh === 'function' ? store.readFresh() : store.read())
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -777,7 +1228,7 @@ export function apply(ctx) {
 
       if (req.method === 'GET') {
         try {
-          sendJson(res, 200, { ok: true, library: await store.read() })
+          sendJson(res, 200, { ok: true, library: await readLatest() })
         } catch (error) {
           ctx.logger?.warn?.(`[prompt-vault] unable to read library: ${String(error)}`)
           sendError(res, 500, 'read-failed', 'The prompt library could not be read.')
@@ -832,6 +1283,10 @@ export function apply(ctx) {
             error: { code: 'conflict', message: error.message },
             library: error.current,
           })
+          return
+        }
+        if (error instanceof LibraryBusyError) {
+          sendError(res, 503, error.code, error.message)
           return
         }
         if (error instanceof LibraryValidationError) {
@@ -912,7 +1367,7 @@ export function apply(ctx) {
 
       let categories
       try {
-        categories = (await store.read()).categories
+        categories = (await readLatest()).categories
       } catch (error) {
         ctx.logger?.warn?.(`[prompt-vault] unable to read categories for AI: ${String(error)}`)
         sendError(res, 500, 'read-failed', 'The prompt library could not be read.')
@@ -920,11 +1375,6 @@ export function apply(ctx) {
       }
 
       const controller = new AbortController()
-      let timedOut = false
-      const timer = setTimeout(() => {
-        timedOut = true
-        controller.abort()
-      }, AI_TIMEOUT_MS)
       const abortIfDisconnected = () => {
         if (!res.writableEnded) controller.abort()
       }
@@ -936,10 +1386,10 @@ export function apply(ctx) {
           text: raw,
           categories,
           signal: controller.signal,
+          timeoutMs: aiTimeoutMs,
+          maxOutputChars: aiMaxOutputChars,
         })
-        if (timedOut) {
-          sendError(res, 504, 'ai-timeout', 'The model did not finish in time.')
-        } else if (!res.destroyed && !res.writableEnded) {
+        if (!res.destroyed && !res.writableEnded) {
           sendJson(res, 200, {
             ok: true,
             result,
@@ -947,24 +1397,20 @@ export function apply(ctx) {
           })
         }
       } catch (error) {
-        if (error instanceof OrganizeError && error.code === 'aborted') {
-          if (timedOut && !res.destroyed && !res.writableEnded) {
-            sendError(res, 504, 'ai-timeout', 'The model did not finish in time.')
-          }
-          return
-        }
+        // Disconnects abort the model call; there is nobody left to answer.
+        if (error instanceof OrganizeError && error.code === 'aborted') return
         if (res.destroyed || res.writableEnded) return
         if (error instanceof OrganizeError) {
           if (error.code === 'ai-provider-error' || error.code === 'ai-invalid-response') {
             ctx.logger?.warn?.(`[prompt-vault] AI organize failed: ${error.code}`)
           }
+          // ai-timeout carries status 504; aborted/truncated/too-long keep 499/422.
           sendError(res, error.status, error.code, error.message)
           return
         }
         ctx.logger?.warn?.(`[prompt-vault] AI organize failed unexpectedly: ${String(error)}`)
         sendError(res, 500, 'organize-failed', 'The prompt could not be organized.')
       } finally {
-        clearTimeout(timer)
         res.off('close', abortIfDisconnected)
       }
     },
@@ -981,7 +1427,7 @@ export function apply(ctx) {
       }
       if (req.method === 'GET') {
         try {
-          const library = await store.read()
+          const library = await readLatest()
           sendJson(res, 200, { ok: true, document: createBackupDocument(library) })
         } catch (error) {
           ctx.logger?.warn?.(`[prompt-vault] unable to export library: ${String(error)}`)
@@ -1025,7 +1471,7 @@ export function apply(ctx) {
 
       try {
         const { library: imported, metadata } = validateBackupDocument(body.document)
-        const current = await store.read()
+        const current = await readLatest()
         if (body.mode === 'validate') {
           const merge = applyImportedLibrary(current, imported, 'merge').report
           const replace = applyImportedLibrary(current, imported, 'replace').report
@@ -1054,29 +1500,34 @@ export function apply(ctx) {
         if (body.mode !== 'merge' && body.mode !== 'replace') {
           throw new ImportValidationError('import-invalid-mode', 'Import mode must be merge or replace.', 400)
         }
-        const { library: draft, report } = prepareImportCommit(current, imported, body.mode, body.previewRevision)
-        let saved
-        try {
-          saved = await store.save(body.expectedRevision, draft)
-        } catch (error) {
-          if (error instanceof LibraryConflictError) {
-            sendJson(res, 409, {
-              ok: false,
-              error: { code: 'conflict', message: error.message },
-              library: error.current,
-            })
-            return
-          }
-          throw error
-        }
-        sendJson(res, 200, { ok: true, library: saved, report })
+        // The draft is authorized only by the verified preview/current
+        // revision, and the store re-checks it on disk under its write lock.
+        const outcome = await commitImportedLibrary(store, {
+          imported,
+          mode: body.mode,
+          previewRevision: body.previewRevision,
+          expectedRevision: body.expectedRevision,
+        })
+        sendJson(res, 200, { ok: true, ...outcome })
       } catch (error) {
+        if (error instanceof LibraryConflictError) {
+          sendJson(res, 409, {
+            ok: false,
+            error: { code: 'conflict', message: error.message },
+            library: error.current,
+          })
+          return
+        }
         if (error instanceof ImportPreviewStaleError) {
           sendJson(res, 409, {
             ok: false,
             error: { code: error.code, message: error.message },
             library: error.current,
           })
+          return
+        }
+        if (error instanceof LibraryBusyError) {
+          sendError(res, 503, error.code, error.message)
           return
         }
         if (error instanceof ImportValidationError) {
