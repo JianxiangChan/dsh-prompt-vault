@@ -40,6 +40,8 @@ import { createDefaultLibrary, MAX_CATEGORIES, MAX_CONTENT, MAX_TEMPLATES } from
 
 const writerFixture = fileURLToPath(new URL('./fixtures/store-writer.mjs', import.meta.url))
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const DEFAULT_CATEGORY_COUNT = 8
+const DEFAULT_TEMPLATE_COUNT = 38
 
 /** Load client.js the same way the browser ModuleLoader does, for pure helpers. */
 async function loadClientTestHelpers() {
@@ -252,8 +254,8 @@ test('built-in library is complete and internally consistent', () => {
   const library = normalizeLibrary(createDefaultLibrary())
   assert.equal(library.version, 1)
   assert.equal(library.revision, 0)
-  assert.equal(library.categories.length, 7)
-  assert.equal(library.templates.length, 22)
+  assert.equal(library.categories.length, DEFAULT_CATEGORY_COUNT)
+  assert.equal(library.templates.length, DEFAULT_TEMPLATE_COUNT)
   assert.equal(new Set(library.templates.map(item => item.id)).size, library.templates.length)
   const categoryIds = new Set(library.categories.map(item => item.id))
   for (const template of library.templates) {
@@ -263,7 +265,89 @@ test('built-in library is complete and internally consistent', () => {
     assert.ok(template.content.length > 0)
   }
   assert.equal(library.templates.filter(item => item.favorite).length, 4)
-  assert.equal(library.templates.filter(item => item.builtin).length, 22)
+  assert.equal(library.templates.filter(item => item.builtin).length, DEFAULT_TEMPLATE_COUNT)
+})
+
+test('土豆姐提示词包 ships as editable built-ins with verbatim prompt bodies', () => {
+  const first = createDefaultLibrary()
+  const category = first.categories.find(item => item.id === 'poteto')
+  assert.deepEqual(category, { id: 'poteto', name: '土豆姐提示词', builtin: true })
+  const pack = first.templates.filter(template => template.categoryId === 'poteto')
+  assert.deepEqual(pack.map(template => template.id), [
+    'builtin-poteto-restate-goal',
+    'builtin-poteto-bro-plain',
+    'builtin-poteto-bro-catch-up',
+    'builtin-poteto-delusional-100x',
+    'builtin-poteto-delusional-delete-half',
+    'builtin-poteto-delusional-property-tests',
+    'builtin-poteto-delusional-invariants',
+    'builtin-poteto-lack-vocabulary',
+    'builtin-poteto-vocabulary-list',
+    'builtin-poteto-reframe',
+    'builtin-poteto-sharpen',
+    'builtin-poteto-be-empirical',
+    'builtin-poteto-prove-it-works',
+    'builtin-poteto-fix-root-cause',
+    'builtin-poteto-audit-agent-text',
+    'builtin-poteto-start-with-nothing',
+  ])
+  assert.equal(new Set(pack.map(template => template.title)).size, pack.length)
+  assert.ok(pack.every(template => template.builtin === true && template.favorite === false))
+
+  const byId = Object.fromEntries(pack.map(template => [template.id, template]))
+  assert.equal(byId['builtin-poteto-restate-goal'].content, "restate in your own words what you think my goals are and what the problem i'm trying to solve is")
+  assert.equal(byId['builtin-poteto-bro-plain'].content, 'Restate your last message. Stop using jargon and speak coherently. State it more simply and concisely, like one human talking to another.')
+  assert.match(byId['builtin-poteto-bro-catch-up'].content, /^Catch me up on everything since my last message, and if there are any action items for me give me enough context \(exec summary\) to make a call\./)
+  assert.equal(byId['builtin-poteto-delusional-100x'].content, 'make this 100x faster')
+  assert.equal(byId['builtin-poteto-delusional-delete-half'].content, 'delete half the codebase without breaking anything')
+  assert.equal(byId['builtin-poteto-delusional-property-tests'].content, "turn every bug we've ever fixed into a property test")
+  assert.equal(byId['builtin-poteto-delusional-invariants'].content, 'find all implicit invariants, formally prove them or find counterexamples')
+  assert.equal(byId['builtin-poteto-lack-vocabulary'].content, 'i lack the vocabulary to describe what i want')
+  assert.equal(byId['builtin-poteto-vocabulary-list'].content, [
+    'learn new words. you can only ask for what you can imagine',
+    '',
+    '• coyote time',
+    '• hitstop',
+    '• impact frame',
+    '• perceived latency',
+    '• optimistic UI',
+    '• graceful degradation',
+    '• progressive disclosure',
+    '• information scent',
+    '• liveness',
+    '• deadlock freedom',
+    '• linearizability',
+    '• vacuously true',
+  ].join('\n'))
+  assert.equal(byId['builtin-poteto-be-empirical'].content, 'be empirical\nprove empirically')
+  assert.equal(byId['builtin-poteto-prove-it-works'].content, 'apply prove it works. show me the real output, not the build log.')
+  assert.equal(byId['builtin-poteto-fix-root-cause'].content, 'sometimes you want it to fix the root cause instead even if it’s more invasive')
+  assert.equal(byId['builtin-poteto-start-with-nothing'].content, 'start with nothing. don’t download any plugins or skills. no AGENTS.md either. just prompt and observe the failure modes. codify them into skills when they repeat. even better, write lint rules or structure your codebase so certain mistakes are impossible.')
+
+  assert.match(byId['builtin-poteto-reframe'].content, /^Teach the operator the expert words for what they are building\./)
+  assert.match(byId['builtin-poteto-reframe'].content, /Open every link and confirm it uses the term that way\. Cut any citation you can't confirm\. No padding\.$/)
+  assert.match(byId['builtin-poteto-sharpen'].content, /^I want a deeper version of this task, not a bigger one\./)
+  assert.match(byId['builtin-poteto-sharpen'].content, /prototype any choice an experiment can settle/)
+  assert.match(byId['builtin-poteto-audit-agent-text'].content, /^Audit all unstructured agent-facing text in this repo /)
+  assert.match(byId['builtin-poteto-audit-agent-text'].content, /Run a blinded ablation eval before keeping any remaining instructions\/skills:/)
+  assert.match(byId['builtin-poteto-audit-agent-text'].content, /Turn any recurring failure modes into tests or lints, not new prose\.$/)
+
+  // Seeded packs are ordinary editable data: the next fresh library is independent.
+  byId['builtin-poteto-restate-goal'].content = 'edited in one library'
+  first.templates.find(template => template.id === 'builtin-poteto-restate-goal').favorite = true
+  const second = createDefaultLibrary()
+  assert.equal(second.templates.find(template => template.id === 'builtin-poteto-restate-goal').content, "restate in your own words what you think my goals are and what the problem i'm trying to solve is")
+  assert.equal(second.templates.find(template => template.id === 'builtin-poteto-restate-goal').favorite, false)
+})
+
+test('a library saved before the 土豆姐 pack stays valid and is not force-injected on load', () => {
+  const legacy = createDefaultLibrary()
+  legacy.categories = legacy.categories.filter(category => category.id !== 'poteto')
+  legacy.templates = legacy.templates.filter(template => template.categoryId !== 'poteto')
+  const normalized = normalizeLibrary(legacy)
+  assert.equal(normalized.categories.length, 7)
+  assert.equal(normalized.templates.length, 22)
+  assert.equal(normalized.templates.some(template => template.categoryId === 'poteto'), false)
 })
 
 test('normalization trims metadata, deduplicates tags, and falls back to general', () => {
@@ -302,7 +386,7 @@ test('store seeds on first read, writes atomically, and survives reopen', async 
   const store = createLibraryStore(file)
   const first = await store.read()
   assert.equal(first.revision, 0)
-  assert.equal(first.templates.length, 22)
+  assert.equal(first.templates.length, DEFAULT_TEMPLATE_COUNT)
 
   const edited = structuredClone(first)
   delete edited.revision
@@ -314,7 +398,7 @@ test('store seeds on first read, writes atomically, and survives reopen', async 
   })
   const saved = await store.save(0, edited)
   assert.equal(saved.revision, 1)
-  assert.equal(saved.templates.length, 23)
+  assert.equal(saved.templates.length, DEFAULT_TEMPLATE_COUNT + 1)
   const reopened = createLibraryStore(file)
   assert.deepEqual(await reopened.read(), saved)
   const raw = JSON.parse(await readFile(file, 'utf8'))
@@ -521,8 +605,8 @@ test('backup export is versioned JSON without runtime revisions and round-trips'
   assert.equal(exported.formatVersion, BACKUP_FORMAT_VERSION)
   assert.equal(exported.exportedAt, '2026-12-16T03:30:00.000Z')
   assert.equal('revision' in exported, false)
-  assert.equal(exported.templates.length, 22)
-  assert.equal(exported.categories.length, 7)
+  assert.equal(exported.templates.length, DEFAULT_TEMPLATE_COUNT)
+  assert.equal(exported.categories.length, DEFAULT_CATEGORY_COUNT)
 
   source.templates[0].title = 'mutated after export'
   const revived = validateBackupDocument(JSON.parse(JSON.stringify(exported)))
@@ -574,12 +658,12 @@ test('merging the same backup is a non-destructive no-op with a titled report', 
   assert.deepEqual(library.categories, normalizeLibrary(current).categories)
   assert.equal(report.mode, 'merge')
   assert.equal(report.templatesAdded, 0)
-  assert.equal(report.templatesAlreadyPresent, 22)
+  assert.equal(report.templatesAlreadyPresent, DEFAULT_TEMPLATE_COUNT)
   assert.equal(report.templatesLimitSkipped, 0)
   assert.deepEqual(report.addedTemplateTitles, [])
   assert.deepEqual(report.presentTemplateTitles, current.templates.map(template => template.title))
   assert.equal(report.categoriesAdded, 0)
-  assert.equal(report.categoriesAlreadyPresent, 7)
+  assert.equal(report.categoriesAlreadyPresent, DEFAULT_CATEGORY_COUNT)
 })
 
 test('merge adds missing custom data, reports titles, and never overwrites local edits or ID collisions', () => {
@@ -609,11 +693,11 @@ test('merge adds missing custom data, reports titles, and never overwrites local
   assert.deepEqual(report.addedCategoryNames, ['竞品研究'])
   assert.equal(report.templatesAdded, 1)
   assert.deepEqual(report.addedTemplateTitles, ['竞品研究提纲'])
-  assert.equal(report.templatesAlreadyPresent, 23)
+  assert.equal(report.templatesAlreadyPresent, DEFAULT_TEMPLATE_COUNT + 1)
   assert.ok(report.presentTemplateTitles.includes('来自备份的旧版本'))
   assert.equal(report.firstAddedId, 'tpl-new-research')
-  assert.equal(report.totalTemplates, 24)
-  assert.equal(library.templates.length, 24)
+  assert.equal(report.totalTemplates, DEFAULT_TEMPLATE_COUNT + 2)
+  assert.equal(library.templates.length, DEFAULT_TEMPLATE_COUNT + 2)
   assert.equal(library.templates[0].title, '我本地改过的代码审查')
   assert.equal(library.templates[0].favorite, false)
   const collision = library.templates.find(template => template.id === 'tpl-shared-id')
@@ -792,7 +876,7 @@ test('a preview is bound to its snapshot revision; another tab forces a fresh pr
   const committed = prepareImportCommit(newer, imported, 'merge', newer.revision)
   assert.equal(committed.report.templatesAdded, 0)
   assert.equal(committed.report.templatesAlreadyPresent, 3)
-  assert.equal(committed.library.templates.length, 23)
+  assert.equal(committed.library.templates.length, DEFAULT_TEMPLATE_COUNT + 1)
 
   // Replace must also be re-previewed rather than deleting the newer local edit.
   assert.throws(
@@ -910,7 +994,7 @@ test('two independent stores in one process concurrently save through the same p
   const disk = JSON.parse(await readFile(file, 'utf8'))
   assert.equal(disk.revision, 1)
   assert.deepEqual(disk.templates, winner.templates)
-  assert.equal(disk.templates.length, 23)
+  assert.equal(disk.templates.length, DEFAULT_TEMPLATE_COUNT + 1)
   const hasA = disk.templates.some(template => template.id === 'tpl-store-a')
   const hasB = disk.templates.some(template => template.id === 'tpl-store-b')
   assert.equal(hasA !== hasB, true, 'exactly the winner payload is on disk')
@@ -1057,7 +1141,7 @@ test('a failed initial load is evicted so the same store recovers after repair, 
   await writeFile(file, `${JSON.stringify(createDefaultLibrary(), null, 2)}\n`, 'utf8')
   const recovered = await store.read()
   assert.equal(recovered.revision, 0)
-  assert.equal(recovered.templates.length, 22)
+  assert.equal(recovered.templates.length, DEFAULT_TEMPLATE_COUNT)
   const saved = await store.save(0, draft)
   assert.equal(saved.revision, 1)
   assert.ok(saved.templates.some(template => template.id === 'tpl-after-repair'))

@@ -5,6 +5,8 @@
  * use and never sends any of this text to a model by itself.
  */
 
+import { POTETO_CATEGORY, createPotetoTemplates } from './poteto-pack.js'
+
 export const LIBRARY_VERSION = 1
 export const MAX_CATEGORIES = 50
 export const MAX_TEMPLATES = 500
@@ -28,6 +30,7 @@ export function createDefaultLibrary() {
       { id: 'productivity', name: '工作效率', builtin: true },
       { id: 'creative', name: '创意策划', builtin: true },
       { id: 'general', name: '通用助手', builtin: true },
+      { ...POTETO_CATEGORY },
     ],
     templates: [
       {
@@ -385,6 +388,7 @@ export function createDefaultLibrary() {
 
 请先指出原需求中缺失或模糊的关键信息，再输出优化后的提示词，包含：角色与目标、必要背景、具体任务、约束与边界、输出格式、质量标准。保留我的真实意图，不要编造我没有提供的事实；若存在多种理解，列出你采用的假设。`,
       },
+      ...createPotetoTemplates(),
     ],
   }
 }

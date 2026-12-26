@@ -1,8 +1,8 @@
 {
   "name": "dsh-prompt-vault-plugin",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "type": "module",
-  "description": "A local prompt template library for the DeepSeek Harness composer with categories, search, preview, caret insertion, optional AI polish-and-file, and validated versioned JSON backup import/export.",
+  "description": "A local prompt template library for the DeepSeek Harness composer with curated built-in packs, categories, search, preview, caret insertion, optional AI polish-and-file, and validated versioned JSON backup import/export.",
   "license": "MIT",
   "author": {
     "name": "JianxiangChan",
@@ -39,6 +39,7 @@
   "files": [
     "index.js",
     "seed.js",
+    "poteto-pack.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",

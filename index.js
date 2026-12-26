@@ -1,9 +1,10 @@
 /**
  * Prompt Vault — Host half.
  *
- * Owns the durable library file and exposes owner-only routes on DSH's
- * WebServer. The Client half never touches the filesystem directly, and AI
- * organization calls only the model provider configured in the current DSH.
+ * Owns the durable library file seeded from ./seed.js (including its bundled
+ * content packs) and exposes owner-only routes on DSH's WebServer. The Client
+ * half never touches the filesystem directly, and AI organization calls only
+ * the model provider configured in the current DSH.
  */
 import { randomUUID } from 'node:crypto'
 import { link, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
